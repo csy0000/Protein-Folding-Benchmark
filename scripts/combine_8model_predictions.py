@@ -30,13 +30,17 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Source run dir (relative to repo root) -> models contributed by that run.
 RUNS = {
-    "results/20260601_104732_casp15_casp16_unique_lt1000_all_default_msa-free": [
+    "results/20260609_gpu_rerun_msa-free": [
         "chai1",
         "esmfold",
+    ],
+    "results/20260601_104732_casp15_casp16_unique_lt1000_all_default_msa-free": [
         "omegafold",
     ],
-    "results/20260603_142659_casp15_casp16_unique_lt1000_all_default_colabfold": [
+    "results/20260609_gpu_rerun_colabfold": [
         "boltz2",
+    ],
+    "results/20260603_142659_casp15_casp16_unique_lt1000_all_default_colabfold": [
         "colabfold",
         "openfold",
         "protenix",
@@ -238,7 +242,39 @@ def main():
         default="",
         help="Comma-separated subset of model names to refresh (partial update mode).",
     )
+    ap.add_argument(
+        "--msa-free-dir",
+        default="",
+        help="Source run dir (rel to repo root) contributing chai1,esmfold,omegafold. "
+        "Pass together with --colabfold-dir and --af2-dir to override the default June "
+        "source RUNS for a fresh benchmark repeat.",
+    )
+    ap.add_argument(
+        "--colabfold-dir",
+        default="",
+        help="Source run dir contributing colabfold,boltz2,openfold,protenix.",
+    )
+    ap.add_argument(
+        "--af2-dir",
+        default="",
+        help="Source run dir contributing af2 (also used as the canonical manifest run).",
+    )
     args = ap.parse_args()
+
+    # Optional: override the hardcoded June RUNS for a fresh benchmark repeat.
+    # All three dirs must be given together (or none, to keep the default).
+    override_dirs = (args.msa_free_dir, args.colabfold_dir, args.af2_dir)
+    if any(override_dirs):
+        if not all(override_dirs):
+            ap.error("--msa-free-dir, --colabfold-dir and --af2-dir must be given together.")
+        global RUNS, CANONICAL_MANIFEST_RUN
+        RUNS = {
+            args.msa_free_dir.rstrip("/"): ["chai1", "esmfold", "omegafold"],
+            args.colabfold_dir.rstrip("/"): ["colabfold", "boltz2", "openfold", "protenix"],
+            args.af2_dir.rstrip("/"): ["af2"],
+        }
+        # af2 run carries the superset manifest column order (see module docstring).
+        CANONICAL_MANIFEST_RUN = args.af2_dir.rstrip("/")
 
     dest_rel = args.dest.rstrip("/")
     dest_root = REPO_ROOT / dest_rel

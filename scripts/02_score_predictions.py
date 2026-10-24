@@ -492,6 +492,48 @@ def internal_gdt_ts_score(
     }
 
 
+def _write_ca_only_pdb(coords, path: Path) -> None:
+    """Write Cα-only poly-alanine PDB, residues renumbered 1..N in the given order."""
+    with path.open("w") as fh:
+        for i, c in enumerate(coords, 1):
+            fh.write(
+                f"ATOM  {i:5d}  CA  ALA A{i:4d}    "
+                f"{c[0]:8.3f}{c[1]:8.3f}{c[2]:8.3f}  1.00  0.00           C\n"
+            )
+        fh.write("TER\n")
+
+
+def tmscore_gdt_on_matched(
+    reference_pdb: Path,
+    predicted_pdb: Path,
+    ref_chain: str | None,
+    pred_chain: str | None,
+    match_mode: str,
+    binary: str,
+) -> dict[str, object]:
+    """GDT_TS from the external TMscore binary, computed on the sequence-matched Cα
+    atoms renumbered 1..N so TMscore's residue-number pairing matches the pipeline's
+    --match-mode alignment. TMscore uses LGA-style multi-seed superposition, which the
+    internal iterative-Kabsch method underestimates (2-5x) for globally-misfolded models.
+    """
+    import tempfile
+
+    ref_atoms, pred_atoms = matched_ca_atoms(reference_pdb, predicted_pdb, ref_chain, pred_chain, match_mode)
+    if len(ref_atoms) < 3:
+        return empty_gdt_ts_result("external_tmscore_matched", "fewer than three matched C-alpha atoms")
+    ref_coords = [atom.coord for atom in ref_atoms]
+    pred_coords = [atom.coord for atom in pred_atoms]
+    with tempfile.TemporaryDirectory() as tmp:
+        ref_ca = Path(tmp) / "ref_ca.pdb"
+        pred_ca = Path(tmp) / "pred_ca.pdb"
+        _write_ca_only_pdb(ref_coords, ref_ca)
+        _write_ca_only_pdb(pred_coords, pred_ca)
+        result = run_tmscore_gdt(ref_ca, pred_ca, binary)
+    if not str(result.get("gdt_ts_error", "")).strip():
+        result["gdt_ts_method"] = "external_tmscore_matched"
+    return result
+
+
 def gdt_ts_score(
     reference_pdb: Path,
     predicted_pdb: Path,
@@ -504,7 +546,17 @@ def gdt_ts_score(
 ) -> dict[str, object]:
     external_error = ""
     if match_mode == "sequence" and method == "auto":
-        return internal_gdt_ts_score(reference_pdb, predicted_pdb, ref_chain, pred_chain, match_mode)
+        # Prefer the real TMscore on sequence-matched, renumbered Cα atoms; the internal
+        # iterative-Kabsch fallback severely undercounts GDT_TS for misfolded structures.
+        if binary:
+            external = tmscore_gdt_on_matched(reference_pdb, predicted_pdb, ref_chain, pred_chain, match_mode, binary)
+            if not str(external.get("gdt_ts_error", "")).strip():
+                return external
+            external_error = str(external.get("gdt_ts_error", ""))
+        internal = internal_gdt_ts_score(reference_pdb, predicted_pdb, ref_chain, pred_chain, match_mode)
+        if external_error and not str(internal.get("gdt_ts_error", "")).strip():
+            internal["gdt_ts_error"] = f"external unavailable: {external_error}; used internal fallback"
+        return internal
     if method in {"auto", "external"}:
         if binary:
             external = run_tmscore_gdt(reference_pdb, predicted_pdb, binary)

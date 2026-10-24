@@ -26,10 +26,19 @@ export AF2_KALIGN_BINARY="${AF2_KALIGN_BINARY:-${OPENFOLD_BIN}/kalign}"
 
 mkdir -p "$OUTPUT_DIR"
 
+AF2_EXTRA_ARGS=()
+if [[ -n "${AF2_REUSE_FEATURES_FROM:-}" ]]; then
+  AF2_EXTRA_ARGS+=(--reuse-features-from "${AF2_REUSE_FEATURES_FROM}")
+fi
+if [[ -n "${AF2_RANDOM_SEED:-}" ]]; then
+  AF2_EXTRA_ARGS+=(--random-seed "${AF2_RANDOM_SEED}")
+fi
+
 python scripts/run_af2_split_pipeline.py \
   --fasta "$INPUT_FASTA" \
   --output-dir "$OUTPUT_DIR" \
   --top-k "$TOP_K" \
+  "${AF2_EXTRA_ARGS[@]+"${AF2_EXTRA_ARGS[@]}"}" \
   --data-dir "${AF2_DATA_DIR:-/data/chen/protein_folding_databases/alphafold}" \
   --model-preset "${AF2_MODEL_PRESET:-monomer}" \
   --db-preset "${AF2_DB_PRESET:-full_dbs}" \

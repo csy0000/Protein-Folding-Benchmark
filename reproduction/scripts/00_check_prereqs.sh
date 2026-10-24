@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Preflight check. Read-only: prints PASS/WARN/FAIL for everything the benchmark needs
+# and exits non-zero if anything is FAIL. Safe to run at any time, as often as you like.
+#
+#   bash reproduction/scripts/00_check_prereqs.sh            # full check
+#   bash reproduction/scripts/00_check_prereqs.sh --stage install   # skip DB/weight checks
+set -uo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+
+STAGE="all"
+[[ "${1:-}" == "--stage" ]] && STAGE="${2:-all}"
+
+FAILS=0; WARNS=0
+pass() { printf '  [PASS] %s\n' "$*"; }
+warn() { printf '  [WARN] %s\n' "$*"; WARNS=$((WARNS + 1)); }
+fail() { printf '  [FAIL] %s\n' "$*"; FAILS=$((FAILS + 1)); }
+
+load_config
+
+echo "== System"
+[[ "$(uname -s)" == "Linux" ]] && pass "Linux" || fail "Linux required (got $(uname -s))"
+if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1; then
+  pass "nvidia-smi works"
+  nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader | sed 's/^/         /'
+  mem="$(nvidia-smi -i "$GPU" --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | tr -d ' ')"
+  if [[ -z "$mem" ]]; then fail "GPU=${GPU} from config.env is not visible"
+  elif (( mem < 23000 )); then warn "GPU ${GPU} has ${mem} MiB; reference used 24 GB. Long targets may OOM."
+  else pass "GPU ${GPU}: ${mem} MiB"; fi
+else
+  fail "nvidia-smi missing or failing (NVIDIA driver not working)"
+fi
+cores="$(nproc)"; (( cores >= 16 )) && pass "${cores} CPU threads" || warn "${cores} CPU threads; AF2 MSA search will be very slow"
+ram_gb="$(awk '/MemTotal/ {print int($2/1024/1024)}' /proc/meminfo)"
+(( ram_gb >= 128 )) && pass "${ram_gb} GiB RAM" || warn "${ram_gb} GiB RAM; MMseqs2 GPU search and AF2 jackhmmer want >=128 GiB"
+for tool in git wget aria2c rsync; do
+  command -v "$tool" >/dev/null 2>&1 && pass "$tool" || warn "$tool not on PATH (needed for downloads)"
+done
+
+echo "== Repository"
+for f in scripts/run_two_more_reps.sh scripts/combine_8model_predictions.py scripts/run_af2_split_pipeline.py; do
+  [[ -f "$f" ]] && pass "$f" || fail "$f missing"
+done
+grep -q -- '--msa-free-dir' scripts/combine_8model_predictions.py \
+  && pass "combine script supports --msa-free-dir (replicate support present)" \
+  || fail "scripts/combine_8model_predictions.py lacks --msa-free-dir: repository is older than the reproduction kit"
+grep -q 'AF2_REUSE_FEATURES_ROOT' scripts/run_manifest_predictions.sh \
+  && pass "AF2 feature reuse supported" \
+  || fail "scripts/run_manifest_predictions.sh lacks AF2_REUSE_FEATURES_ROOT: repository is older than the reproduction kit"
+
+echo "== Model source trees (models/)"
+for entry in "${MODEL_REPOS[@]}"; do
+  IFS='|' read -r name _url commit <<<"$entry"
+  if [[ -d "models/${name}/.git" ]]; then
+    head="$(git -C "models/${name}" rev-parse --short=7 HEAD)"
+    [[ "$head" == "${commit:0:7}" ]] && pass "models/${name} @ ${head}" || warn "models/${name} @ ${head}, reference used ${commit}"
+  else
+    fail "models/${name} not cloned"
+  fi
+done
+
+echo "== Conda environments"
+for env in "${BENCH_ENVS[@]}"; do
+  if conda env list | awk '{print $1}' | grep -qx "$env"; then pass "env ${env}"; else fail "env ${env} missing"; fi
+done
+if conda env list | awk '{print $1}' | grep -qx folding-benchmark; then
+  for bin in USalign TMscore; do
+    conda run -n folding-benchmark which "$bin" >/dev/null 2>&1 && pass "$bin in folding-benchmark" || fail "$bin not in folding-benchmark env"
+  done
+fi
+for bin in jackhmmer hhblits hhsearch kalign; do
+  [[ -x "${OPENFOLD_BIN}/${bin}" ]] && pass "${OPENFOLD_BIN}/${bin}" || fail "${OPENFOLD_BIN}/${bin} missing (needed by AF2)"
+done
+if [[ -x "$COLABFOLD_MMSEQS" ]]; then
+  pass "MMseqs2 $("$COLABFOLD_MMSEQS" version 2>/dev/null)"
+else
+  fail "COLABFOLD_MMSEQS=${COLABFOLD_MMSEQS} not executable"
+fi
+
+if [[ "$STAGE" == "install" ]]; then
+  echo; echo "Summary: ${FAILS} FAIL, ${WARNS} WARN (install stage only)"; exit $(( FAILS > 0 ))
+fi
+
+echo "== Databases"
+for marker in DOWNLOADS_READY COLABDB_READY uniref30_2302_db.GPU_READY colabfold_envdb_202108_db.GPU_READY; do
+  [[ -e "${COLABFOLD_DB}/${marker}" ]] && pass "ColabFold ${marker}" || fail "ColabFold DB not ready: ${COLABFOLD_DB}/${marker} missing"
+done
+for p in uniref90/uniref90.fasta mgnify/mgy_clusters_2022_05.fa \
+         bfd/bfd_metaclust_clu_complete_id30_c90_final_seq.sorted_opt_a3m.ffdata \
+         uniref30/UniRef30_2021_03_a3m.ffdata pdb70/pdb70_a3m.ffdata pdb_mmcif/obsolete.dat \
+         params/params_model_1.npz; do
+  [[ -e "${AF2_DATA_DIR}/${p}" ]] && pass "AF2 ${p}" || fail "AF2 DB missing: ${AF2_DATA_DIR}/${p}"
+done
+[[ -d "${AF2_DATA_DIR}/pdb_mmcif/mmcif_files" ]] && pass "AF2 pdb_mmcif/mmcif_files" || fail "AF2 pdb_mmcif/mmcif_files missing"
+
+echo "== Weights (weights/; every model downloads its own on first use, i.e. during 04_smoke_test.sh)"
+[[ -f weights/colabfold/params/params_model_1.npz ]] && pass "colabfold/openfold params" || warn "weights/colabfold/params/params_model_1.npz not yet downloaded"
+[[ -f "weights/protenix/checkpoint/${PROTENIX_MODEL_NAME}.pt" ]] && pass "protenix ${PROTENIX_MODEL_NAME}" || warn "weights/protenix/checkpoint/${PROTENIX_MODEL_NAME}.pt not yet downloaded"
+for d in boltz chai1 torch; do
+  [[ -n "$(ls -A "weights/${d}" 2>/dev/null)" ]] && pass "weights/${d}" || warn "weights/${d} not yet downloaded"
+done
+
+echo "== Targets and references"
+[[ -f reproduction/reference/casp15_casp16_targets_45.csv ]] && pass "45-target manifest" || fail "reproduction/reference/casp15_casp16_targets_45.csv missing"
+n_cif="$(find data/cache/rcsb -name '*.cif' 2>/dev/null | wc -l)"
+(( n_cif >= 25 )) && pass "${n_cif} reference mmCIFs cached" || fail "only ${n_cif}/25 reference mmCIFs in data/cache/rcsb (run 03_prepare_targets.sh)"
+
+echo "== Disk"
+for d in "$REPO_ROOT" "$DB_ROOT"; do
+  [[ -d "$d" ]] || continue
+  free_gb="$(df -BG --output=avail "$d" | tail -1 | tr -dc 0-9)"
+  echo "         ${d}: ${free_gb} GB free"
+done
+repo_free="$(df -BG --output=avail "$REPO_ROOT" | tail -1 | tr -dc 0-9)"
+(( repo_free >= 50 )) && pass "repo has >=50 GB free for predictions" || warn "repo has ${repo_free} GB free; 3 replicates need ~10 GB of predictions plus ~40 GB weights"
+
+echo
+echo "Summary: ${FAILS} FAIL, ${WARNS} WARN"
+exit $(( FAILS > 0 ))

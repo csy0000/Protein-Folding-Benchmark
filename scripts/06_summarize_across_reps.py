@@ -48,7 +48,8 @@ COST_METRICS = [
 
 # Models expected to differ run-to-run. AF2 draws a random seed that drives MSA
 # subsampling; measured effect is ~0.02 lDDT between seeds, vs ~1e-4 at fixed seed.
-DEFAULT_NONDETERMINISTIC = "af2"
+# af2_mmseqs2 is the same AF2 code with the same per-replicate seed.
+DEFAULT_NONDETERMINISTIC = "af2,af2_mmseqs2"
 
 # Models allowed to change MSA builder/reuser role between reps (deliberate reuse).
 DEFAULT_EXPECT_MSA_REUSE = "af2"

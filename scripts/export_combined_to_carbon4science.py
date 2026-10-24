@@ -51,6 +51,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 BENCHMARK_NAME = "casp15_casp16_unique_lt1000_combined_8models_20260606"
 MODEL_ORDER = ["esmfold", "omegafold", "boltz2", "chai1", "colabfold", "openfold", "protenix", "af2"]
+# Ninth model, exported when present: official AF2 on the shared ColabFold MSA, no templates.
+OPTIONAL_MODELS = ["af2_mmseqs2"]
 
 # Models that build no MSA themselves.
 MSA_FREE = {"esmfold", "omegafold", "chai1"}
@@ -65,6 +67,8 @@ AF2_SET = {"af2"}
 # chai1_msa reuses the shared ColabFold A3M (like the MSA_COLABFOLD group).
 MSA_FREE |= {"boltz2_nomsa", "colabfold_nomsa", "openfold_nomsa"}
 MSA_COLABFOLD |= {"chai1_msa"}
+# af2_mmseqs2 is charged the shared ColabFold MSA (msa_build_*) + its own AF2 inference.
+MSA_COLABFOLD |= {"af2_mmseqs2"}
 
 SCORE_METRIC_NOTE = (
     "GDT_TS is on 0-1 scale; GDT_TS_percent is on 0-100 scale (same value × 100). "
@@ -445,6 +449,8 @@ def main() -> None:
     model_order = [m.strip() for m in args.models.split(",") if m.strip()]
 
     run_dir = REPO_ROOT / args.run_dir
+    if args.models == ",".join(MODEL_ORDER):
+        model_order += [m for m in OPTIONAL_MODELS if any(run_dir.glob(f"predictions/*/{m}"))]
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 

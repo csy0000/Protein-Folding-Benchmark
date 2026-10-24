@@ -61,6 +61,7 @@ shared_msa_a3m_for_target() {
 runner_for_model() {
   case "$1" in
     af2) echo "runners/run_af2.sh" ;;
+    af2_mmseqs2) echo "runners/run_af2.sh" ;;
     af3) echo "runners/run_alphafold3.sh" ;;
     boltz) echo "runners/run_boltz.sh" ;;
     boltz2) echo "runners/run_boltz2.sh" ;;
@@ -210,6 +211,24 @@ while IFS=, read -r domain_id fasta_path should_use; do
         command="SHARED_MSA_A3M_FILE=<missing> ${command}"
       fi
     fi
+    # Optional AF2 MSA reuse: point AF2_REUSE_FEATURES_ROOT at an earlier run's
+    # predictions/ dir to skip the ~20 h database search and load its features.pkl.
+    # The source tree is only ever read.
+    # af2_mmseqs2 is AF2 on the shared ColabFold A3M: its features are prebuilt by
+    # scripts/build_af2_mmseqs2_features.py and it must never fall back to a search.
+    af2_reuse_features=""
+    if [[ "$model" == "af2_mmseqs2" ]]; then
+      af2_reuse_features="${AF2_REUSE_FEATURES_ROOT:-<unset>}/${domain_id}/af2_mmseqs2/af2_features"
+      command="AF2_REUSE_FEATURES_FROM=${af2_reuse_features} AF2_MSA_SOURCE=colabfold_mmseqs2_shared ${command}"
+    elif [[ "$model" == "af2" && -n "${AF2_REUSE_FEATURES_ROOT:-}" ]]; then
+      af2_reuse_features="${AF2_REUSE_FEATURES_ROOT}/${domain_id}/af2/af2_features"
+      if [[ -s "${af2_reuse_features}/features.pkl" ]]; then
+        command="AF2_REUSE_FEATURES_FROM=${af2_reuse_features} ${command}"
+      else
+        echo "[af2-reuse] no features.pkl for ${domain_id} at ${af2_reuse_features}; running full MSA search" >&2
+        af2_reuse_features=""
+      fi
+    fi
     if [[ "$DRY_RUN" -eq 1 ]]; then
       echo "[dry-run] ${command}"
       continue
@@ -269,8 +288,13 @@ PY
             bash "$runner" "$fasta_path" "$output_dir" "$PREDICTION_COUNT" >"$log_file" 2>&1
         rc=$?
       fi
-    elif [[ "$model" == "colabfold" || "$model" == "colabfold_nomsa" || "$model" == "af2" ]]; then
-      bash "$runner" "$fasta_path" "$output_dir" "$PREDICTION_COUNT" >"$log_file" 2>&1
+    elif [[ "$model" == "af2_mmseqs2" && ! -s "${af2_reuse_features}/features.pkl" ]]; then
+      echo "af2_mmseqs2 needs prebuilt features at ${af2_reuse_features}/features.pkl (scripts/build_af2_mmseqs2_features.py)." >"$log_file"
+      rc=1
+    elif [[ "$model" == "colabfold" || "$model" == "colabfold_nomsa" || "$model" == "af2" || "$model" == "af2_mmseqs2" ]]; then
+      AF2_REUSE_FEATURES_FROM="$af2_reuse_features" \
+        AF2_MSA_SOURCE="$([[ "$model" == "af2_mmseqs2" ]] && echo colabfold_mmseqs2_shared || echo "${AF2_MSA_SOURCE:-}")" \
+        bash "$runner" "$fasta_path" "$output_dir" "$PREDICTION_COUNT" >"$log_file" 2>&1
       rc=$?
     else
       python scripts/run_command_with_codecarbon.py \

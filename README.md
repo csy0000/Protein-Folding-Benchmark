@@ -12,12 +12,13 @@ Local benchmark harness for protein structure prediction. Runs 8 predictors on 4
 
 ## Results
 
-**Current results: 3 replicates (n=3, 2026-08-03).** Every value is **mean ± sample std across the three replicates**, where each replicate value is itself a mean over the 45 targets. This is a different quantity from the across-target std in the score CSVs.
+**Current results: 3 replicates (n=3, 2026-08-03), plus `af2_mmseqs2` added to the same three replicates on 2026-10-24.** Every value is **mean ± sample std across the three replicates**, where each replicate value is itself a mean over the 45 targets. This is a different quantity from the across-target std in the score CSVs.
 
 | Model | Mean lDDT-Cα | Mean TM-score | Mean GDT_TS (%) | Mean Cα-RMSD (Å) | MSA |
 |---|---:|---:|---:|---:|---|
 | colabfold | 0.8760 ± 0.0002 | 0.7698 ± 0.0007 | 70.87 ± 0.03 | 11.964 ± 0.023 | ColabFold/MMseqs2 |
 | openfold | 0.8753 ± 0.0018 | 0.7698 ± 0.0033 | 71.22 ± 0.33 | 11.695 ± 0.033 | ColabFold/MMseqs2 (shared) |
+| af2_mmseqs2 | 0.8752 ± 0.0014 | 0.7687 ± 0.0022 | 71.23 ± 0.37 | 11.794 ± 0.105 | ColabFold/MMseqs2 (shared), no templates |
 | protenix | 0.8709 ± 0.0008 | 0.7444 ± 0.0006 | 69.45 ± 0.09 | 15.361 ± 0.001 | ColabFold/MMseqs2 (shared) |
 | af2 | 0.8673 ± 0.0034 | 0.7626 ± 0.0026 | 70.15 ± 0.12 | 11.138 ± 0.244 | Official AF2 DBs |
 | boltz2 | 0.8627 ± 0.0018 | 0.7321 ± 0.0026 | 68.39 ± 0.13 | 17.579 ± 0.151 | ColabFold/MMseqs2 (shared) |
@@ -25,7 +26,16 @@ Local benchmark harness for protein structure prediction. Runs 8 predictors on 4
 | chai1 | 0.7977 ± 0.0009 | 0.6928 ± 0.0025 | 62.12 ± 0.13 | 17.479 ± 0.679 | None (embedding) |
 | omegafold | 0.7697 ± 0.0000 | 0.6690 ± 0.0000 | 59.19 ± 0.00 | 17.345 ± 0.000 | None (language model) |
 
-Cost with the same error bars is in the [Cost (n=3)](#cost-n3) table below. Full per-target and per-model scores: `results/replicate_summary/` and each replicate's `scores/all_targets_model_summary.csv`.
+Cost with the same error bars is in the [Cost (n=3)](#cost-n3) table below. Full per-target and per-model scores: `results/replicate_summary_9models/` (all 9 models; `results/replicate_summary/` is the original 8-model summary, identical for those 8) and each replicate's `scores/all_targets_model_summary.csv`.
+
+### af2_mmseqs2: official AlphaFold2 run like the other MSA-based models (2026-10-24)
+
+`af2_mmseqs2` is the official DeepMind AlphaFold2 code with the same `params_model_1` weights and the same per-replicate seed as `af2`, but fed the way colabfold, openfold, boltz2 and protenix are: the **shared ColabFold/GPU-MMseqs2 A3M of the same replicate, with no templates**. `af2` instead searches UniRef90/MGnify (jackhmmer) and BFD/UniRef30 (HHblits) and adds pdb70 templates (HHsearch). There is no official AF2 MMseqs2 mode; `scripts/build_af2_mmseqs2_features.py` builds AF2's `features.pkl` from the A3M with AF2's own feature code (rebuilding AF2's original MSAs through the same path reproduces `af2`'s sequence and MSA features exactly, 45/45), and `scripts/run_af2_mmseqs2.sh` runs inference through the normal af2 runner.
+
+- **Replicates:** `results/20261024_combine-9models-gpu_rep{1,2,3}` = the three published 8-model folders (unchanged; their 8 models' scores and costs are identical in the copies) plus `af2_mmseqs2`, built with `scripts/add_af2_mmseqs2_to_combine.py`. 135/135 predictions succeeded.
+- **Cost = that replicate's ColabFold MSA build for the target + AF2 inference**, exactly as for boltz2/openfold/protenix (`fix_boltz2_shared_msa_attribution.py --model af2_mmseqs2`). In the whole-benchmark total the MSA is still counted once.
+- **Accuracy:** af2_mmseqs2, colabfold and openfold are within each other's across-replicate std, so the top three are a tie. Against `af2` the paired per-target difference is +0.0079 ± 0.0359 lDDT-Cα (better on 11 targets, worse on 6, within ±0.01 on 28), and much of the mean comes from one target (T1266, +0.20). Swapping AF2's own MSA + templates for the shallower shared MMseqs2 MSA (median depth 2611 vs 4943 sequences) and no templates does not cost AF2 accuracy on these targets, and takes 8.3 h instead of ~21.6 h per replicate. Per-target detail: `results/replicate_summary_9models/AF2_MMSEQS2.md`.
+- af2_mmseqs2 was run on 2026-10-24, after the original replicates, on the same machine (one RTX A5000). Its inference ± is therefore a same-day spread (±0.4 g CO₂), and its CO₂ ± (84 g) comes entirely from the charged ColabFold MSA, which carries the rep1 energy anomaly described below.
 
 ### Replicate design and what the error bars mean (n=3, 2026-08-03)
 
@@ -41,11 +51,12 @@ Per-target variation largely averages out at the benchmark level (all across-rep
 
 #### Cost (n=3)
 
-Attributed per-model cost — correct for comparing models to each other, but **not additive across models**, because the shared ColabFold/MMseqs2 MSA is built once per replicate and re-charged to colabfold, openfold, protenix and boltz2.
+Attributed per-model cost — correct for comparing models to each other, but **not additive across models**, because the shared ColabFold/MMseqs2 MSA is built once per replicate and re-charged to colabfold, openfold, protenix, boltz2 and af2_mmseqs2.
 
 | Model | Total runtime (h) | Inference runtime (h) | CO₂ (g) |
 |---|---:|---:|---:|
 | colabfold | 8.36 ± 0.18 | 1.81 ± 0.04 | 393 ± 112 |
+| af2_mmseqs2 | 8.27 ± 0.17 | 1.72 ± 0.00 | 486 ± 84 |
 | protenix | 7.72 ± 0.19 | 1.17 ± 0.03 | 378 ± 57 |
 | openfold | 7.43 ± 0.17 | 0.88 ± 0.06 | 401 ± 67 |
 | boltz2 | 7.38 ± 0.17 | 0.82 ± 0.01 | 362 ± 58 |
@@ -54,7 +65,7 @@ Attributed per-model cost — correct for comparing models to each other, but **
 | omegafold | 1.42 ± 0.10 | 1.42 ± 0.10 | 210 ± 26 |
 | esmfold | 0.78 ± 0.10 | 0.78 ± 0.10 | 79 ± 7 |
 
-Whole-benchmark cost with the shared MSA counted once (`benchmark_incremental_*`): **16.5 ± 0.27 h** per replicate. rep1's 37.4 h is not comparable, because rep1 built AF2's MSA and rep2/rep3 reused it.
+Whole-benchmark cost with the shared MSA counted once (`benchmark_incremental_*`): **16.5 ± 0.27 h** per replicate for the 8 models, **18.2 ± 0.27 h** with af2_mmseqs2 (rep2/rep3; it adds only its 1.72 h of inference). rep1's 37.4 h (39.1 h with af2_mmseqs2) is not comparable, because rep1 built AF2's MSA and rep2/rep3 reused it.
 
 Three caveats on the cost figures:
 
@@ -66,13 +77,14 @@ Three caveats on the cost figures:
 
 CPU / GPU / RAM energy from the per-(target, model, stage) CodeCarbon CSVs, summed over all stages. **This is a device split of energy, not of wall time.** The prediction manifest records no device at all, and a stage occupies wall-clock while both CPU and GPU are partly busy, so there is no meaningful per-device wall time to report. Source: `results/replicate_summary/reps_device_energy_{summary,per_rep,by_stage}.csv`.
 
-As in the runtime table, the shared ColabFold MSA is **charged to every model that consumes it** (openfold, boltz2, protenix) even though it is built once, under colabfold. Per-model figures therefore compare models to each other but are **not additive across models**.
+As in the runtime table, the shared ColabFold MSA is **charged to every model that consumes it** (openfold, boltz2, protenix, af2_mmseqs2) even though it is built once, under colabfold. Per-model figures therefore compare models to each other but are **not additive across models**.
 
 | Model | CPU (kWh) | GPU (kWh) | RAM (kWh) | GPU share (%) | Measured wall time (h) |
 |---|---:|---:|---:|---:|---:|
 | af2 — MSA build (n=1) † | 0.8987 | 1.3230 | 1.9858 | 31.4 | 21.15 |
 | af2 — inference (n=3) | 0.0736 ± 0.0015 | 0.2345 ± 0.0230 | 0.1496 ± 0.0050 | 51.2 | 1.73 ± 0.04 |
 | colabfold | 0.0824 ± 0.0018 | 0.4571 ± 0.2356 | 0.2871 ± 0.0063 | 53.1 ± 11.4 | 8.31 ± 0.18 |
+| af2_mmseqs2 | 0.1254 ± 0.0017 | 0.5268 ± 0.1780 | 0.3705 ± 0.0059 | 50.6 ± 7.9 | 8.22 ± 0.17 |
 | protenix | 0.0893 ± 0.0237 | 0.3952 ± 0.1832 | 0.3109 ± 0.0421 | 48.2 ± 14.6 | 7.67 ± 0.18 |
 | openfold | 0.0793 ± 0.0161 | 0.4766 ± 0.1838 | 0.2874 ± 0.0278 | 55.2 ± 11.5 | 7.38 ± 0.17 |
 | boltz2 | 0.0782 ± 0.0157 | 0.4001 ± 0.1644 | 0.2841 ± 0.0282 | 51.2 ± 12.3 | 7.32 ± 0.17 |
@@ -80,11 +92,11 @@ As in the runtime table, the shared ColabFold MSA is **charged to every model th
 | omegafold | 0.0422 ± 0.0256 | 0.2981 ± 0.0133 | 0.1016 ± 0.0421 | 68.5 ± 12.3 | 1.40 ± 0.10 |
 | esmfold | 0.0229 ± 0.0124 | 0.0893 ± 0.0182 | 0.0547 ± 0.0204 | 54.4 ± 16.5 | 0.76 ± 0.10 |
 
-Three stages are measured: `inference` (all 8 models), `msa_build` (colabfold's shared MMseqs2 search, charged on to its three consumers), and `msa_features` (AF2's jackhmmer/HHblits stage, present in rep1 only). `reps_device_energy_by_stage.csv` carries an `attributed` flag separating what each model actually ran from what it is charged.
+Three stages are measured: `inference` (all 9 models), `msa_build` (colabfold's shared MMseqs2 search, charged on to its four consumers), and `msa_features` (AF2's jackhmmer/HHblits stage, present in rep1 only). `reps_device_energy_by_stage.csv` carries an `attributed` flag separating what each model actually ran from what it is charged.
 
 † **af2 is split into two rows because a mean across its replicates would be meaningless.** rep1 built the MSA and rep2/rep3 reused `features.pkl`, so its per-rep totals are 22.92 / 1.71 / 1.71 h. Averaging those gives 8.78 ± 12.24 h — a **std larger than the mean**, and RAM energy is more extreme still (2.1412 / 0.1467 / 0.1467 kWh, CV = 1.42). That is arithmetically correct for a sample whose largest value is ~15× the other two, but it describes a mixture of two different experiments rather than a distribution, so no ± over it is interpretable. Split by stage both halves are well behaved: the MSA build is a single n=1 measurement, and af2 inference reproduces to ±1–3%.
 
-**Wall time here is CodeCarbon's own stage timer, independent of the manifest runtime columns**, so the two cross-check each other. With the shared MSA charged on, all four shared-MSA models agree with their manifest totals to within 0.6% (colabfold 8.31 vs 8.36 h; protenix 7.67 vs 7.72; openfold 7.38 vs 7.43; boltz2 7.32 vs 7.38), as do the MSA-free models (chai1 1.65 vs 1.67; omegafold 1.40 vs 1.42; esmfold 0.76 vs 0.78).
+**Wall time here is CodeCarbon's own stage timer, independent of the manifest runtime columns**, so the two cross-check each other. With the shared MSA charged on, all five shared-MSA models agree with their manifest totals to within 0.6% (colabfold 8.31 vs 8.36 h; af2_mmseqs2 8.22 vs 8.27; protenix 7.67 vs 7.72; openfold 7.38 vs 7.43; boltz2 7.32 vs 7.38), as do the MSA-free models (chai1 1.65 vs 1.67; omegafold 1.40 vs 1.42; esmfold 0.76 vs 0.78).
 
 **This identifies the rep1 energy anomaly as a CodeCarbon attribution difference, not machine variance.** Comparing the `inference` stage alone across reps, rep1's CPU energy is 3–4× lower for most models (boltz2 0.0075 vs 0.0337/0.0339 kWh; esmfold 0.0087 vs 0.0300/0.0302; openfold 0.0081 vs 0.0350/0.0353) at nearly identical wall-clock, and rep1 assigns a correspondingly higher share of energy to the GPU. colabfold's `msa_build` CPU energy is the one figure stable across all three reps (0.0527 / 0.0517 / 0.0550 kWh). So rep1's CPU tracking under-measured. **Prefer rep2+rep3 for any energy or CO₂ figure**; runtime and accuracy are unaffected.
 
@@ -185,6 +197,7 @@ Protein-Folding-Benchmark/
 | OpenFold | Ahdritz et al., 2024, *Nat. Methods* | [`10.1038/s41592-024-02272-z`](https://doi.org/10.1038/s41592-024-02272-z) | [`aqlaboratory/openfold`](https://github.com/aqlaboratory/openfold) | Yes — shared ColabFold/MMseqs2 A3M from colabfold run. **Note:** this benchmark uses AlphaFold2 `params_model_1.npz` weights through the OpenFold inference engine (not OpenFold's own retrained weights). |
 | Protenix | Zhang et al., 2026, bioRxiv | [`10.64898/2026.02.05.703733`](https://doi.org/10.64898/2026.02.05.703733) | [`bytedance/Protenix`](https://github.com/bytedance/Protenix) | Yes — shared ColabFold/MMseqs2 A3M converted to paired/unpaired Protenix format |
 | AlphaFold2 (af2) | Jumper et al., 2021, *Nature* | [`10.1038/s41586-021-03819-2`](https://doi.org/10.1038/s41586-021-03819-2) | [`google-deepmind/alphafold`](https://github.com/google-deepmind/alphafold) | Yes — official AlphaFold2 full database search + JAX inference, split into separate MSA-feature and inference CodeCarbon stages |
+| AlphaFold2 (af2_mmseqs2) | Jumper et al., 2021, *Nature* | [`10.1038/s41586-021-03819-2`](https://doi.org/10.1038/s41586-021-03819-2) | [`google-deepmind/alphafold`](https://github.com/google-deepmind/alphafold) | Yes — official AlphaFold2 code and `params_model_1` on the shared ColabFold/MMseqs2 A3M, no templates |
 
 ## Environments
 
@@ -205,6 +218,8 @@ One driver/scoring environment plus one isolated conda environment per model. Do
 Environment YAML files are in `envs/`. See `model-installation/` for per-model setup notes.
 
 ## Reproduction
+
+> **To reproduce the current n=3 results on a new machine, use the kit in [`reproduction/`](reproduction/README.md).** It installs the pinned environments, downloads the databases, runs 3 replicates and prints the same tables, along with a PASS/FAIL comparison against these results. It is written to be driven by a Claude agent ([`reproduction/agent_instruction.md`](reproduction/agent_instruction.md)). The steps below document the original single-run pipeline.
 
 ### Prerequisites
 
@@ -257,6 +272,24 @@ bash scripts/watch_af2_benchmark_resume.sh \
   --results-dir results/<timestamp>_...-af2 \
   --interval-sec 1800
 ```
+
+### Step 4b — Optional: official AlphaFold2 on the shared MMseqs2 MSA (af2_mmseqs2)
+
+Needs the colabfold run (Step 3) and the 8-model combine folder (Step 5) of the same replicate.
+
+```bash
+bash scripts/run_af2_mmseqs2.sh --rep rep1 \
+  --source-run results/<timestamp>_..._colabfold \
+  --combine-dir results/<timestamp>_combine-8models-gpu \
+  --out-prefix results/<date>_af2_mmseqs2
+python scripts/add_af2_mmseqs2_to_combine.py --src results/<timestamp>_combine-8models-gpu \
+  --af2-mmseqs2-run results/<date>_af2_mmseqs2_rep1 --features-root results/<date>_af2_mmseqs2_features_rep1 \
+  --dest results/<date>_combine-9models-gpu_rep1
+python scripts/fix_boltz2_shared_msa_attribution.py --run-dir results/<date>_combine-9models-gpu_rep1 --model af2_mmseqs2
+python scripts/score_combined_8models.py --run-dir results/<date>_combine-9models-gpu_rep1 --match-mode sequence
+```
+
+The first command builds features from the ColabFold A3M (no templates) and predicts with seed = replicate number. The second copies the 8-model folder (the source is left untouched) and adds `af2_mmseqs2` as a shared-MSA consumer, so its cost is the ColabFold MSA build + AF2 inference.
 
 ### Step 5 — Combine into one deliverable folder
 

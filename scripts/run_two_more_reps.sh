@@ -41,7 +41,7 @@ POLL_SECONDS="${POLL_SECONDS:-3600}"    # hourly idle checks
 MAX_WAIT_HOURS="${MAX_WAIT_HOURS:-72}"  # give up waiting after this many hours
 UTIL_IDLE_MAX="${UTIL_IDLE_MAX:-5}"     # %; GPU counts as idle at or below this
 STATUS_FILE="${STATUS_FILE:-results/run_two_more_reps.status}"
-CONDA_SH="/home/chen/software/miniforge3/etc/profile.d/conda.sh"
+CONDA_SH="${CONDA_SH:-$(conda info --base 2>/dev/null)/etc/profile.d/conda.sh}"
 
 log()    { echo "[$(date -Iseconds)] $*"; }
 status() { echo "$*" > "$STATUS_FILE"; log "STATUS: $*"; }
@@ -241,6 +241,7 @@ main() {
   fi
 
   # GPU pinning: inside the masked process the selected GPU is exposed as cuda:0.
+  export CUDA_DEVICE_ORDER=PCI_BUS_ID   # nvidia-smi numbering; CUDA defaults to fastest-first
   export CUDA_VISIBLE_DEVICES="${GPU}"
   export OPENFOLD_DEVICE=cuda:0
   export CHAI1_DEVICE=cuda:0

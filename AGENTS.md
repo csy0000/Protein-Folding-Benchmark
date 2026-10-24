@@ -64,6 +64,10 @@ Do not create Codex execution logs by default. Only write a log file under `code
 
 When requested, use a `YYYYMMDD_` filename prefix and include the date/time, task name, project state, commands run, files created or modified, environments activated or modified, validation steps and results, errors encountered, and follow-up recommendations. Mark the result as `STATUS: COMPLETED`, `STATUS: PARTIAL`, or `STATUS: FAILED`.
 
+## Reproduction Kit
+
+`reproduction/` is a self-contained kit for re-running the n=3 benchmark elsewhere. It wraps the repository's own `scripts/` and `runners/`. Keep it in sync when the pipeline changes: if a group script, the combine/score/aggregate CLIs, or the per-replicate accounting steps change, update `reproduction/scripts/05_run_replicate.sh` and re-validate `make_results_tables.py` against `reproduction/reference/expected_RESULTS.md`. Never edit `reproduction/reference/` except to publish new canonical results.
+
 ## Documentation
 
 Whenever the pipeline changes, update:

@@ -263,7 +263,8 @@ def run_stage(
         carbon = tracker.stop() if args.track_carbon else empty_carbon_metadata(False, args.carbon_country_iso_code)
         row = stage_row(args, target_id, sequence, stage, status, exit_code, runtime_sec, carbon, output_dir, notes)
         append_stage_rows(args.stage_metadata_csv, [row])
-        append_stage_rows(args.output_dir / "af2_stage_metadata.csv", [row])
+        if args.stage_metadata_csv != args.output_dir / "af2_stage_metadata.csv":
+            append_stage_rows(args.output_dir / "af2_stage_metadata.csv", [row])
     return result, row
 
 
@@ -283,6 +284,19 @@ def run_feature_stage(
     with (features_dir / "features.pkl").open("wb") as f:
         pickle.dump(feature_dict, f, protocol=4)
     return feature_dict
+
+
+def load_reused_features(features_dir: Path) -> dict[str, Any]:
+    """Load a features.pkl produced by an earlier msa_features stage.
+
+    Read-only by design: the source directory belongs to an archived run, so nothing
+    here may write into it. run_feature_stage() would overwrite features.pkl in place.
+    """
+    features_path = features_dir / "features.pkl"
+    if not features_path.is_file():
+        raise SystemExit(f"--reuse-features-from given but no features.pkl at {features_path}")
+    with features_path.open("rb") as f:
+        return pickle.load(f)
 
 
 def run_inference_stage(
@@ -374,7 +388,7 @@ def write_metadata(
     inference_energy = float_value(inference_row, "stage_energy_consumed_kwh")
     metadata = {
         "target_id": target_id,
-        "model": "af2",
+        "model": "af2_mmseqs2" if args.msa_source == "colabfold_mmseqs2_shared" else "af2",
         "environment": "af2",
         "status": "success",
         "sequence_length": len(sequence),
@@ -383,13 +397,14 @@ def write_metadata(
         "top_k_policy": "official AlphaFold2 monomer models, truncated to requested top_k; relaxation disabled",
         "source_files": [item["pdb_path"] for item in ranked],
         "msa_used": "true",
-        "msa_source": "alphafold2_default",
-        "msa_mode": msa_mode_for_preset(args.db_preset),
+        "msa_source": args.msa_source,
+        "msa_mode": "colabfold_a3m" if args.msa_source == "colabfold_mmseqs2_shared" else msa_mode_for_preset(args.db_preset),
         "msa_database": "alphafold",
         "msa_database_path": str(args.data_dir),
-        "msa_generation_included_in_timing": "true",
-        "msa_generation_included_in_carbon": "true",
-        "msa_reused": "false",
+        "msa_generation_included_in_timing": "false" if args.reuse_features_from else "true",
+        "msa_generation_included_in_carbon": "false" if args.reuse_features_from else "true",
+        "msa_reused": "true" if args.reuse_features_from else "false",
+        "msa_reused_from": str(args.reuse_features_from) if args.reuse_features_from else "",
         "msa_feature_runtime_sec": f"{feature_runtime:.6f}",
         "msa_feature_carbon_emissions_g": feature_carbon_g,
         "msa_feature_energy_consumed_kwh": feature_energy,
@@ -431,6 +446,21 @@ def main() -> None:
     parser.add_argument("--features-dir", default=os.environ.get("AF2_FEATURES_DIR", ""))
     parser.add_argument("--stage-metadata-csv", default=os.environ.get("AF2_STAGE_METADATA_CSV", ""))
     parser.add_argument("--stage-log-file", default=os.environ.get("AF2_STAGE_LOG_FILE", ""))
+    parser.add_argument(
+        "--reuse-features-from",
+        default=os.environ.get("AF2_REUSE_FEATURES_FROM", ""),
+        help=(
+            "Directory holding a features.pkl from an earlier msa_features stage. "
+            "Skips the database search entirely and loads those features read-only; "
+            "the source directory is never written to."
+        ),
+    )
+    parser.add_argument(
+        "--msa-source",
+        default=os.environ.get("AF2_MSA_SOURCE") or "alphafold2_default",
+        help="Recorded in metadata.json. colabfold_mmseqs2_shared marks af2_mmseqs2 runs, whose "
+        "--reuse-features-from tree was built by build_af2_mmseqs2_features.py.",
+    )
     parser.add_argument("--use-precomputed-msas", action="store_true")
     parser.add_argument("--track-carbon", action="store_true")
     parser.add_argument("--carbon-country-iso-code", default=os.environ.get("AF2_CARBON_COUNTRY_ISO_CODE", "WORLD"))
@@ -460,15 +490,34 @@ def main() -> None:
     inference_dir = args.output_dir / "af2_inference"
 
     try:
-        feature_dict, feature_row = run_stage(
-            args,
-            target_id,
-            sequence,
-            "msa_features",
-            args.features_dir,
-            lambda: run_feature_stage(args, fasta_path, args.features_dir),
-            "Official AlphaFold2 database search and feature/template generation.",
-        )
+        if args.reuse_features_from:
+            reuse_dir = Path(args.reuse_features_from)
+            feature_dict = load_reused_features(reuse_dir)
+            feature_row = stage_row(
+                args,
+                target_id,
+                sequence,
+                "msa_features",
+                "reused",
+                0,
+                0.0,
+                empty_carbon_metadata(False, args.carbon_country_iso_code),
+                reuse_dir,
+                f"Reused precomputed AlphaFold2 features from {reuse_dir}; no database search performed.",
+            )
+            append_stage_rows(args.stage_metadata_csv, [feature_row])
+            if args.stage_metadata_csv != args.output_dir / "af2_stage_metadata.csv":
+                append_stage_rows(args.output_dir / "af2_stage_metadata.csv", [feature_row])
+        else:
+            feature_dict, feature_row = run_stage(
+                args,
+                target_id,
+                sequence,
+                "msa_features",
+                args.features_dir,
+                lambda: run_feature_stage(args, fasta_path, args.features_dir),
+                "Official AlphaFold2 database search and feature/template generation.",
+            )
         ranked, inference_row = run_stage(
             args,
             target_id,

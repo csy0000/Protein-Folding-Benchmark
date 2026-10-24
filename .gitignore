@@ -20,3 +20,7 @@ codex-plan/
 
 # graphify
 graphify-out
+
+# reproduction kit: machine-local config and outputs
+reproduction/config.env
+reproduction_output/

@@ -85,6 +85,11 @@ def main() -> None:
         help="Manifest to read colabfold MSA-build cost from (defaults to the manifest being patched "
              "under --run-dir, or the June colabfold run otherwise).",
     )
+    ap.add_argument(
+        "--model",
+        default="boltz2",
+        help="Model whose rows get the colabfold MSA cost (default: %(default)s; also used for af2_mmseqs2).",
+    )
     ap.add_argument("--dry-run", action="store_true", help="Report what would change; write nothing.")
     args = ap.parse_args()
 
@@ -120,7 +125,7 @@ def main() -> None:
 
     patched = 0
     for row in rows:
-        if row.get("model") != "boltz2":
+        if row.get("model") != args.model:
             continue
         tid = row.get("target_id", "")
         cf = cf_msa.get(tid)
@@ -159,7 +164,7 @@ def main() -> None:
 
     # Write back.
     if args.dry_run:
-        print(f"\n[dry-run] would patch {patched} Boltz-2 rows → {manifest_path}")
+        print(f"\n[dry-run] would patch {patched} {args.model} rows → {manifest_path}")
         return
 
     with manifest_path.open("w", newline="") as fh:
@@ -167,7 +172,7 @@ def main() -> None:
         w.writeheader()
         w.writerows(rows)
 
-    print(f"\nPatched {patched} Boltz-2 rows → {manifest_path}")
+    print(f"\nPatched {patched} {args.model} rows → {manifest_path}")
 
 
 if __name__ == "__main__":

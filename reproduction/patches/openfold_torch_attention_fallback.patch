@@ -1,0 +1,72 @@
+diff --git a/openfold/model/structure_module.py b/openfold/model/structure_module.py
+index 61f7383..7593c29 100644
+--- a/openfold/model/structure_module.py
++++ b/openfold/model/structure_module.py
+@@ -39,7 +39,10 @@ from openfold.utils.tensor_utils import (
+     flatten_final_dims,
+ )
+ 
+-attn_core_inplace_cuda = importlib.import_module("attn_core_inplace_cuda")
++try:
++    attn_core_inplace_cuda = importlib.import_module("attn_core_inplace_cuda")
++except ModuleNotFoundError:
++    attn_core_inplace_cuda = None
+ 
+ 
+ class AngleResnetBlock(nn.Module):
+@@ -350,12 +353,15 @@ class InvariantPointAttention(nn.Module):
+             a += pt_att
+             del pt_att
+             a += square_mask.unsqueeze(-3)
+-            # in-place softmax
+-            attn_core_inplace_cuda.forward_(
+-                a,
+-                reduce(mul, a.shape[:-1]),
+-                a.shape[-1],
+-            )
++            if(attn_core_inplace_cuda is not None):
++                # in-place softmax
++                attn_core_inplace_cuda.forward_(
++                    a,
++                    reduce(mul, a.shape[:-1]),
++                    a.shape[-1],
++                )
++            else:
++                a = self.softmax(a)
+         else:
+             a = a + pt_att 
+             a = a + square_mask.unsqueeze(-3)
+diff --git a/openfold/utils/kernel/attention_core.py b/openfold/utils/kernel/attention_core.py
+index 362ea30..0878a32 100644
+--- a/openfold/utils/kernel/attention_core.py
++++ b/openfold/utils/kernel/attention_core.py
+@@ -17,7 +17,10 @@ from operator import mul
+ 
+ import torch
+ 
+-attn_core_inplace_cuda = importlib.import_module("attn_core_inplace_cuda")
++try:
++    attn_core_inplace_cuda = importlib.import_module("attn_core_inplace_cuda")
++except ModuleNotFoundError:
++    attn_core_inplace_cuda = None
+ 
+ 
+ SUPPORTED_DTYPES = [torch.float32, torch.bfloat16]
+@@ -100,4 +103,16 @@ class AttentionCoreFunction(torch.autograd.Function):
+ 
+         return grad_q, grad_k, grad_v, grad_bias_1, grad_bias_2
+ 
+-attention_core = AttentionCoreFunction.apply
++def _attention_core_torch(q, k, v, bias_1=None, bias_2=None):
++    if bias_1 is None and bias_2 is not None:
++        raise ValueError("bias_1 must be specified before bias_2")
++    attention_logits = torch.matmul(q.contiguous(), k.contiguous().transpose(-1, -2))
++    if bias_1 is not None:
++        attention_logits = attention_logits + bias_1
++    if bias_2 is not None:
++        attention_logits = attention_logits + bias_2
++    attention_logits = torch.softmax(attention_logits, dim=-1)
++    return torch.matmul(attention_logits, v)
++
++
++attention_core = AttentionCoreFunction.apply if attn_core_inplace_cuda is not None else _attention_core_torch

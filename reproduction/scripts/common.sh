@@ -1,0 +1,54 @@
+# Shared helpers, sourced by every reproduction script. Not meant to be run directly.
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REPRO_DIR="${REPO_ROOT}/reproduction"
+CONFIG_FILE="${CONFIG_FILE:-${REPRO_DIR}/config.env}"
+OUTPUT_DIR="${REPO_ROOT}/reproduction_output"
+mkdir -p "${OUTPUT_DIR}/logs"
+
+log()  { echo "[$(date -Iseconds)] $*"; }
+die()  { echo "[$(date -Iseconds)] ERROR: $*" >&2; exit 1; }
+
+load_config() {
+  [[ -f "$CONFIG_FILE" ]] || die "No config at ${CONFIG_FILE}. Run: cp reproduction/scripts/config.env.example reproduction/config.env  and edit it."
+  # shellcheck disable=SC1090
+  source "$CONFIG_FILE"
+  command -v conda >/dev/null 2>&1 || die "conda is not on PATH. Install Miniforge first (see reproduction/README.md)."
+  CONDA_BASE="$(conda info --base)"
+  # shellcheck disable=SC1091
+  source "${CONDA_BASE}/etc/profile.d/conda.sh"
+  export OPENFOLD_BIN="${OPENFOLD_BIN:-${CONDA_BASE}/envs/openfold/bin}"
+  export AF2_DATA_DIR COLABFOLD_DB COLABFOLD_MMSEQS PROTENIX_MODEL_NAME
+  export AF2_MODEL_PRESET AF2_DB_PRESET AF2_MAX_TEMPLATE_DATE COLABFOLD_SEARCH_THREADS
+  cd "$REPO_ROOT"
+}
+
+# Same GPU pinning the original replicate driver used. Inside the masked process the
+# chosen physical GPU is exposed as cuda:0.
+export_gpu_env() {
+  # CUDA numbers GPUs fastest-first by default, which differs from nvidia-smi on mixed-model
+  # machines. PCI order makes GPU=<n> the card nvidia-smi calls <n>.
+  export CUDA_DEVICE_ORDER=PCI_BUS_ID
+  export CUDA_VISIBLE_DEVICES="${GPU}"
+  export OPENFOLD_DEVICE=cuda:0
+  export CHAI1_DEVICE=cuda:0
+  export BOLTZ_ACCELERATOR=gpu
+  export ESMFOLD_CPU_ONLY=0
+  export OMEGAFOLD_DEVICE=cuda:0
+  export COLABFOLD_SEARCH_GPU=1   # boolean: run colabfold_search on GPU
+}
+
+# The 8 conda environments the benchmark uses (env name == file in reproduction/envs/).
+BENCH_ENVS=(folding-benchmark esmfold omegafold boltz chai1 colabfold openfold protenix af2)
+
+# Model source trees cloned under models/, pinned to the commits the reference run used.
+# name|url|commit
+MODEL_REPOS=(
+  "alphafold|https://github.com/google-deepmind/alphafold.git|c77e5d2"
+  "boltz|https://github.com/jwohlwend/boltz.git|cb04aec"
+  "chai-lab|https://github.com/chaidiscovery/chai-lab.git|c544fb1"
+  "esmfold|https://github.com/facebookresearch/esm.git|2b36991"
+  "omegafold|https://github.com/HeliXonProtein/OmegaFold.git|313c873"
+  "openfold|https://github.com/aqlaboratory/openfold.git|4b41059"
+  "protenix|https://github.com/bytedance/Protenix.git|c3bfc36"
+)
