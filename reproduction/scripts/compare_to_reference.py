@@ -195,6 +195,50 @@ def cost_lines(summary_dir: Path, full: bool) -> list[str]:
     return lines + [""]
 
 
+def precomputed_msa_lines(run_dirs: list[Path], package: Path) -> tuple[list[str], int]:
+    """With precomputed MSAs, every MSA build cost must be the published one, per target.
+
+    colabfold carries its replicate's MMseqs2 build (rep1's for replicates the package does
+    not have); af2 carries rep1's search in the first replicate only and nothing later,
+    as in the reference. Anything else means the cost plumbing broke.
+    """
+    published: dict[tuple[str, str, str], dict[str, str]] = {
+        (r["msa"], r["rep"], r["target_id"]): r for r in read_csv(package / "msa_cost_per_target.csv")}
+    package_reps = {rep for _, rep, _ in published}
+    bad, checked = [], 0
+    for i, run_dir in enumerate(run_dirs):
+        label = f"rep{i + 1}"
+        cost_rep = label if label in package_reps else "rep1"
+        for row in read_csv(run_dir / "metadata" / "prediction_manifest.csv"):
+            model, target = row["model"], row["domain_id"]
+            if model == "colabfold":
+                want = published.get(("mmseqs2", cost_rep, target))
+            elif model == "af2":
+                want = published.get(("af2", "rep1", target)) if i == 0 else {"runtime_sec": "0", "co2_g": "0"}
+            else:
+                continue
+            if want is None:
+                bad.append(f"- {label} {model} {target}: not in the precomputed package")
+                continue
+            checked += 1
+            got_rt = float(row.get("msa_build_runtime_sec") or 0)
+            got_co2 = float(row.get("msa_build_carbon_emissions_g") or 0)
+            if abs(got_rt - float(want["runtime_sec"])) > 1e-3 or abs(got_co2 - float(want["co2_g"])) > 1e-6:
+                bad.append(f"- {label} {model} {target}: {got_rt:.1f} s / {got_co2:.2f} g, "
+                           f"published {float(want['runtime_sec']):.1f} s / {float(want['co2_g']):.2f} g")
+    lines = [
+        "## MSA build cost (precomputed MSAs)",
+        "",
+        "This run used the published MSAs (`MSA_SOURCE=precomputed`), so the MSA build runtime, "
+        "energy and CO₂ in RESULTS.md are the **published measurements**, not this machine's. "
+        "Inference cost is measured here. Check that each MSA build row carries exactly the "
+        f"published value: {checked} rows checked, {len(bad)} mismatched.",
+        "",
+    ]
+    lines += bad or ["All MSA build costs equal the published values."]
+    return lines + [""], len(bad)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--accuracy-csv", required=True, type=Path,
@@ -202,18 +246,26 @@ def main() -> None:
     ap.add_argument("--run-dirs", nargs="+", required=True, type=Path)
     ap.add_argument("--summary-dir", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--precomputed-msa-dir", type=Path, default=None,
+                    help="The run used MSA_SOURCE=precomputed with this package: check its MSA costs")
     args = ap.parse_args()
 
     acc, failures = accuracy_lines(args.accuracy_csv, args.run_dirs)
     full = not any("SUBSET" in line for line in acc)
     lines = (["# Reproduction vs reference", ""] + acc + per_target_lines(args.run_dirs)
              + cost_lines(args.summary_dir, full))
+    cost_mismatches = 0
+    if args.precomputed_msa_dir:
+        msa_lines, cost_mismatches = precomputed_msa_lines(args.run_dirs, args.precomputed_msa_dir)
+        lines += msa_lines
     lines.append(f"**Overall accuracy verdict: {'FAIL' if failures else 'PASS'}** "
                  f"({failures} model(s) outside tolerance).")
+    if cost_mismatches:
+        lines.append(f"**Precomputed MSA cost check: FAIL** ({cost_mismatches} row(s) differ from the published value).")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
-    sys.exit(1 if failures else 0)
+    sys.exit(1 if failures or cost_mismatches else 0)
 
 
 if __name__ == "__main__":

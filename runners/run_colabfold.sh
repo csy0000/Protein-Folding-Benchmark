@@ -36,8 +36,34 @@ COLABFOLD_INPUT="$INPUT_FASTA"
 COLABFOLD_BATCH_MSA_ARGS=(--msa-mode "$COLABFOLD_MSA_MODE")
 MSA_RUNTIME_SEC="0"
 INFERENCE_RUNTIME_SEC=""
+# Precomputed MSA (reproduction kit, MSA_SOURCE=precomputed): skip colabfold_search and
+# feed a published A3M to colabfold_batch exactly as a fresh search would. The MSA build
+# runtime/energy/CO2 recorded are that A3M's published measurement, read from
+# COLABFOLD_PRECOMPUTED_COST_DIR, not measured here.
+COLABFOLD_PRECOMPUTED_A3M="${COLABFOLD_PRECOMPUTED_A3M:-}"
+COLABFOLD_PRECOMPUTED_COST_DIR="${COLABFOLD_PRECOMPUTED_COST_DIR:-}"
 
-if [ "$COLABFOLD_MSA_MODE" != "single_sequence" ]; then
+if [ -n "$COLABFOLD_PRECOMPUTED_A3M" ] && [ "$COLABFOLD_MSA_MODE" != "single_sequence" ]; then
+  if [ ! -s "$COLABFOLD_PRECOMPUTED_A3M" ]; then
+    echo "COLABFOLD_PRECOMPUTED_A3M is not a non-empty file: $COLABFOLD_PRECOMPUTED_A3M" >&2
+    exit 1
+  fi
+  if [ ! -f "${COLABFOLD_PRECOMPUTED_COST_DIR}/precomputed_cost.json" ]; then
+    echo "COLABFOLD_PRECOMPUTED_COST_DIR has no precomputed_cost.json: ${COLABFOLD_PRECOMPUTED_COST_DIR:-<unset>}" >&2
+    exit 1
+  fi
+  echo "Using precomputed ColabFold MSA (no database search)."
+  echo "COLABFOLD_PRECOMPUTED_A3M=$COLABFOLD_PRECOMPUTED_A3M"
+  echo "COLABFOLD_PRECOMPUTED_COST_DIR=$COLABFOLD_PRECOMPUTED_COST_DIR"
+  mkdir -p "$SEARCH_DIR" "$CARBON_DIR"
+  cp "$COLABFOLD_PRECOMPUTED_A3M" "$SEARCH_DIR/"
+  cp "${COLABFOLD_PRECOMPUTED_COST_DIR}/msa_build_carbon.json" "$MSA_CARBON_JSON"
+  cp "${COLABFOLD_PRECOMPUTED_COST_DIR}"/carbon/*_msa_build_emissions.csv "$CARBON_DIR/"
+  MSA_RUNTIME_SEC="$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["msa_build_runtime_sec"])' \
+    "${COLABFOLD_PRECOMPUTED_COST_DIR}/precomputed_cost.json")"
+  COLABFOLD_INPUT="$SEARCH_DIR"
+  COLABFOLD_BATCH_MSA_ARGS=()
+elif [ "$COLABFOLD_MSA_MODE" != "single_sequence" ]; then
   if [ ! -d "$COLABFOLD_DB" ]; then
     echo "COLABFOLD_DB does not exist: $COLABFOLD_DB" >&2
     exit 1
@@ -100,7 +126,7 @@ python scripts/standardize_structure_outputs.py \
   --environment colabfold \
   --top-k-policy "ColabFold ranked outputs; use genuine generated structures only; no artificial duplication"
 
-python - "$OUTPUT_DIR" "$TMP_DIR" "$SEARCH_DIR" "$COLABFOLD_MSA_MODE" "$COLABFOLD_DB" "$MSA_RUNTIME_SEC" "$INFERENCE_RUNTIME_SEC" "$MSA_CARBON_JSON" "$INFERENCE_CARBON_JSON" <<'PY'
+python - "$OUTPUT_DIR" "$TMP_DIR" "$SEARCH_DIR" "$COLABFOLD_MSA_MODE" "$COLABFOLD_DB" "$MSA_RUNTIME_SEC" "$INFERENCE_RUNTIME_SEC" "$MSA_CARBON_JSON" "$INFERENCE_CARBON_JSON" "$COLABFOLD_PRECOMPUTED_A3M" "$COLABFOLD_PRECOMPUTED_COST_DIR" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -114,6 +140,8 @@ msa_runtime = sys.argv[6]
 inference_runtime = sys.argv[7]
 msa_carbon_path = Path(sys.argv[8])
 inference_carbon_path = Path(sys.argv[9])
+precomputed_a3m = sys.argv[10]
+precomputed_cost_dir = sys.argv[11]
 metadata_path = output_dir / "metadata.json"
 metadata = json.loads(metadata_path.read_text())
 a3m_candidates = sorted(tmp_dir.rglob("*.a3m"), key=lambda p: (-p.stat().st_size, str(p)))
@@ -125,6 +153,12 @@ msa_note = (
     if msa_used else
     "ColabFold single_sequence mode; generated A3M contains only the query sequence."
 )
+precomputed = msa_used and bool(precomputed_a3m)
+if precomputed:
+    msa_note = (
+        f"Precomputed ColabFold MMseqs2 A3M {precomputed_a3m}; no search run. MSA build runtime, "
+        f"energy and CO2 are the published measurement from {precomputed_cost_dir}."
+    )
 
 def load_carbon(path):
     if not path.exists():
@@ -162,7 +196,7 @@ metadata.update(
         "msa_source": "colabfold_mmseqs2" if msa_used else "none",
         "msa_mode": msa_mode,
         "msa_database": "colabfold" if msa_used else "none",
-        "msa_database_path": colabfold_db if msa_used else "",
+        "msa_database_path": colabfold_db if msa_used and not precomputed else "",
         "msa_a3m_file": str(a3m_file) if a3m_file else "",
         "msa_build_runtime_sec": msa_runtime if msa_used else "0",
         "msa_build_carbon_emissions_g": msa_carbon_g,
@@ -170,6 +204,8 @@ metadata.update(
         "msa_build_included_in_runtime": str(msa_used).lower(),
         "msa_build_included_in_carbon": str(bool(msa_carbon_g)).lower(),
         "msa_reused": "false",
+        "msa_precomputed": str(precomputed).lower(),
+        "msa_cost_source": f"published:{precomputed_cost_dir}" if precomputed else ("measured" if msa_used else ""),
         "inference_runtime_sec": inference_runtime,
         "inference_carbon_emissions_g": inference_carbon_g,
         "inference_energy_consumed_kwh": inference_energy,

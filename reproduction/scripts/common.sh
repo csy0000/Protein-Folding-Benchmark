@@ -20,7 +20,27 @@ load_config() {
   export OPENFOLD_BIN="${OPENFOLD_BIN:-${CONDA_BASE}/envs/openfold/bin}"
   export AF2_DATA_DIR COLABFOLD_DB COLABFOLD_MMSEQS PROTENIX_MODEL_NAME
   export AF2_MODEL_PRESET AF2_DB_PRESET AF2_MAX_TEMPLATE_DATE COLABFOLD_SEARCH_THREADS
+  case "${MSA_SOURCE:-}" in
+    precomputed|build) ;;
+    *) die "MSA_SOURCE in ${CONFIG_FILE} must be 'precomputed' or 'build' (got '${MSA_SOURCE:-}'). Ask the person which one they want (agent_instruction.md, step 0)." ;;
+  esac
   cd "$REPO_ROOT"
+}
+
+# Precomputed-MSA package (MSA_SOURCE=precomputed). 02_download_databases.sh writes the
+# .verified marker after every file passed its SHA-256 check.
+precomputed_msas_ready() {
+  [[ -f "${PRECOMPUTED_MSA_DIR}/.verified" && -f "${PRECOMPUTED_MSA_DIR}/SHA256SUMS" ]]
+}
+
+require_precomputed_msas() {
+  precomputed_msas_ready || die "MSA_SOURCE=precomputed but ${PRECOMPUTED_MSA_DIR} is not a verified package. Run: bash reproduction/scripts/02_download_databases.sh precomputed"
+}
+
+# Cost records of the published replicate whose MSA build cost a kit replicate is charged.
+# Replicates beyond the published ones (and the smoke test) use rep1's.
+precomputed_cost_rep() {
+  if [[ -d "${PRECOMPUTED_MSA_DIR}/mmseqs2_cost/$1" ]]; then echo "$1"; else echo "rep1"; fi
 }
 
 # Same GPU pinning the original replicate driver used. Inside the masked process the

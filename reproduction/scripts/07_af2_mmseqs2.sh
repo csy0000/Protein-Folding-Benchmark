@@ -5,6 +5,7 @@
 # Same DeepMind AF2 code, params_model_1 weights and seed as `af2`; no jackhmmer/HHblits/
 # HHsearch search. Needs step 5 to have finished for the replicate (it reads
 # repro_<rep>_colabfold and repro_<rep>_combine). ~1.7 h of GPU inference per replicate.
+# Works the same with MSA_SOURCE=precomputed: the A3M is the one the replicate's colabfold used.
 #
 #   bash reproduction/scripts/07_af2_mmseqs2.sh rep1     # one replicate
 #   bash reproduction/scripts/07_af2_mmseqs2.sh all      # every rep in REPS, then the report
@@ -31,19 +32,26 @@ conda activate folding-benchmark || die "cannot activate folding-benchmark env"
 
 TARGETS_CSV="${TARGETS_CSV:-${REPRO_DIR}/reference/casp15_casp16_targets_45.csv}"
 PREFIX="results/repro_af2_mmseqs2"
+# AF2's own searched MSAs/features: the plumbing check and the report compare against them.
+if [[ "$MSA_SOURCE" == "precomputed" ]]; then
+  require_precomputed_msas
+  AF2_ROOT="${PRECOMPUTED_MSA_DIR}/af2/predictions"
+else
+  AF2_ROOT="results/repro_rep1_af2/predictions"
+fi
 
 run_af2_mmseqs2() {
   local rep="$1" rep_log="${OUTPUT_DIR}/logs/${1}_af2_mmseqs2.log"
   local colabfold_dir="results/repro_${rep}_colabfold" combine_dir="results/repro_${rep}_combine"
-  for d in "$colabfold_dir/predictions" "$combine_dir/scores" "results/repro_rep1_af2/predictions"; do
+  for d in "$colabfold_dir/predictions" "$combine_dir/scores" "$AF2_ROOT"; do
     [[ -d "$d" ]] || { log "ERROR: ${d} missing. Finish step 5 for ${rep} (and rep1) first." | tee -a "$rep_log"; return 1; }
   done
   # Plumbing check: AF2's own FASTA and MSA files, rebuilt by the same feature code, must
-  # reproduce the sequence and MSA features of rep1's af2 features.pkl exactly.
+  # reproduce the sequence and MSA features of rep1's (or the precomputed) af2 features.pkl exactly.
   log "${rep}: plumbing check (must be IDENTICAL for every target)" | tee -a "$rep_log"
   CUDA_VISIBLE_DEVICES="" PYTHONPATH="${REPO_ROOT}/models/alphafold" conda run --no-capture-output -n af2 \
     python scripts/build_af2_mmseqs2_features.py --verify-original --targets-csv "$TARGETS_CSV" \
-    --af2-root results/repro_rep1_af2/predictions 2>&1 | grep -v Warning | tee -a "$rep_log"
+    --af2-root "$AF2_ROOT" 2>&1 | grep -v Warning | tee -a "$rep_log"
   [[ ${PIPESTATUS[0]} -eq 0 ]] || { log "ERROR: plumbing check failed; do not trust af2_mmseqs2 numbers" | tee -a "$rep_log"; return 1; }
 
   wait_for_idle_gpus
@@ -75,7 +83,7 @@ report() {
   done
   [[ ${#dirs[@]} -gt 0 ]] || die "no ${PREFIX}_score_<rep> folders yet"
   python "${REPRO_DIR}/scripts/af2_mmseqs2_report.py" --score-dirs "${dirs[@]}" --labels "${labels[@]}" \
-    --features-root "${PREFIX}_features_${labels[0]}" --af2-root results/repro_rep1_af2/predictions \
+    --features-root "${PREFIX}_features_${labels[0]}" --af2-root "$AF2_ROOT" \
     --out "${OUTPUT_DIR}/AF2_MMSEQS2.md"
 }
 

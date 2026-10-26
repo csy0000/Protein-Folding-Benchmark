@@ -68,6 +68,8 @@ When requested, use a `YYYYMMDD_` filename prefix and include the date/time, tas
 
 `reproduction/` is a self-contained kit for re-running the n=3 benchmark elsewhere. It wraps the repository's own `scripts/` and `runners/`. Keep it in sync when the pipeline changes: if a group script, the combine/score/aggregate CLIs, or the per-replicate accounting steps change, update `reproduction/scripts/05_run_replicate.sh` and re-validate `make_results_tables.py` against `reproduction/reference/expected_RESULTS.md`. Never edit `reproduction/reference/` except to publish new canonical results.
 
+The kit has two MSA sources (`MSA_SOURCE` in `reproduction/config.env`): `build` searches the databases, and `precomputed` reuses the published MSAs with their published build cost (package made by `scripts/package_precomputed_msas.py`). An agent running the kit must ask the user which one to use (`reproduction/agent_instruction.md`, step 0). If the published MSAs or their costs change, rebuild the package, publish it, and update `PRECOMPUTED_MSA_URL`/`PRECOMPUTED_MSA_SHA256` in `reproduction/scripts/config.env.example`.
+
 ## Documentation
 
 Whenever the pipeline changes, update:

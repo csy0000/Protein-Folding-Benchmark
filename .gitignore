@@ -24,3 +24,6 @@ graphify-out
 # reproduction kit: machine-local config and outputs
 reproduction/config.env
 reproduction_output/
+
+# precomputed-MSA package build output (published as a release asset, not in git)
+dist/

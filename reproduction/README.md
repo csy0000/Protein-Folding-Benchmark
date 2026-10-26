@@ -16,18 +16,52 @@ is the human overview.
 
 ---
 
+## Two ways to get the MSAs
+
+Six of the nine models need a multiple sequence alignment (MSA) per target. Choose one
+way with `MSA_SOURCE` in `config.env`. An agent following `agent_instruction.md` asks you first.
+
+| | `precomputed` (reuse the published MSAs) | `build` (search the databases, like the reference) |
+|---|---|---|
+| Download | ~180 MB package (2.1 GB unpacked) + 5.3 GB AF2 weights | ~4.2 TB of sequence databases (1–3 days) |
+| Compute for 3 replicates | ~31 h | ~70 h |
+| RAM | only what model inference needs | ≥ 128 GB for jackhmmer and MMseqs2 |
+| Accuracy | fully reproduced, the MSAs are the same bytes | fully reproduced |
+| Inference runtime / energy / CO₂ | measured on your machine | measured on your machine |
+| MSA build runtime / energy / CO₂ | **the published measurement** (below) | measured on your machine |
+
+The published MSA build cost that `precomputed` reports, summed over the 45 targets:
+
+| MSA | Runtime | Energy | CO₂ |
+|---|---:|---:|---:|
+| ColabFold/MMseqs2, per replicate (n=3) | 6.55 ± 0.17 h | 574 ± 177 Wh | 273 ± 84 g |
+| Official AlphaFold2 search, once (n=1) | 19.8 h | 3,943 Wh | 1,873 g |
+
+The package (`precomputed_msas_v1.tar.gz`, 177 MB) is on Google Drive:
+https://drive.google.com/file/d/1pt8Fnr8DrkWra5tDtMM0QZAecGxri0_h/view
+(SHA-256 `ad5509f543582679d13a29d8eadf59316895aa0853850bc270f490d064a0dadc`).
+`02_download_databases.sh precomputed` downloads and verifies it; you do not need to fetch it by hand.
+
+It holds the MMseqs2 A3M of every target (byte-identical in all three published
+replicates), AF2's `features.pkl` and raw jackhmmer/HHblits MSAs, the per-target CodeCarbon
+records of each build, and a `SHA256SUMS` file. In `precomputed` mode the runners skip
+`colabfold_search` and AF2's database search, load these files, and record the published
+cost in place of a measurement (`msa_precomputed: true` in each `metadata.json`). The cost
+tables therefore keep the same MSA + inference structure. `COMPARISON.md` checks that every
+MSA build cost equals the published value.
+
 ## What you need
 
 | Resource | Requirement | Why |
 |---|---|---|
 | OS | Linux x86_64 with an NVIDIA driver (reference: 580.x, CUDA 13) | All model stacks are CUDA builds |
 | GPU | 1 NVIDIA GPU with **≥ 24 GB** (reference: RTX A5000 24 GB) | Smaller GPUs may run out of memory on the longest targets |
-| CPU / RAM | ≥ 16 cores, **≥ 128 GB RAM** (reference: Xeon Gold 6240R 24 c / 48 t, 251 GB) | AF2's jackhmmer/HHblits search and MMseqs2 |
-| Disk, databases | **~4.2 TB** (fast local disk; ColabFold 1.4 TB + AlphaFold2 2.7 TB) | Sequence databases for MSA search |
+| CPU / RAM | ≥ 16 cores, **≥ 128 GB RAM** for `build` (reference: Xeon Gold 6240R 24 c / 48 t, 251 GB) | AF2's jackhmmer/HHblits search and MMseqs2 |
+| Disk, databases | `build`: **~4.2 TB** (fast local disk; ColabFold 1.4 TB + AlphaFold2 2.7 TB). `precomputed`: ~10 GB | Sequence databases for MSA search, or the MSA package + AF2 weights |
 | Disk, repo | ~60 GB (weights ~30 GB, predictions ~10 GB, conda envs ~40 GB elsewhere) | |
-| Network | Downloading ~2 TB of compressed data | Databases + model weights |
+| Network | `build`: ~2 TB of compressed data. `precomputed`: ~40 GB | Databases or MSA package, + model weights |
 | Software | `git`, `wget`, `aria2c`, `rsync`, [Miniforge](https://github.com/conda-forge/miniforge) (conda) | |
-| Time | ~1–3 days of downloads + **~75 h of compute** | See the timeline below |
+| Time | `build`: ~1–3 days of downloads + **~75 h of compute**. `precomputed`: ~2 h of setup + **~36 h of compute** | See the timeline below |
 
 You do **not** need root, except possibly for installing the NVIDIA driver or `aria2c`.
 
@@ -37,11 +71,12 @@ You do **not** need root, except possibly for installing the NVIDIA driver or `a
 |---|---|---|---|
 | 0. Preflight check | `00_check_prereqs.sh` | 1 min | yes |
 | 1. Install software (9 conda envs, model repos, TMscore, MMseqs2-GPU) | `01_install.sh` | 1–2 h | yes |
-| 2. Download databases (**4.2 TB**, needs your OK) | `02_download_databases.sh` | 1–3 days | yes, in `tmux` |
+| 2. `precomputed`: MSA package + AF2 weights | `02_download_databases.sh precomputed` | minutes | yes |
+| 2. `build`: download databases (**4.2 TB**, needs your OK) | `02_download_databases.sh --yes-download-4tb all` | 1–3 days | yes, in `tmux` |
 | 3. Targets + reference mmCIFs | `03_prepare_targets.sh` | 2 min | yes |
 | 4. Smoke test: 1 target, all 8 models | `04_smoke_test.sh` | 1–2 h | yes |
-| 5. Replicate 1 (includes AF2's ~20 h database search) | `05_run_replicate.sh rep1` | ~37 h | yes, in `tmux` |
-| 5. Replicates 2 and 3 (reuse rep1's AF2 MSA) | `05_run_replicate.sh rep2` / `rep3` | ~17 h each | yes, in `tmux` |
+| 5. Replicate 1 (`build`: includes AF2's ~20 h database search) | `05_run_replicate.sh rep1` | `build` ~37 h, `precomputed` ~11 h | yes, in `tmux` |
+| 5. Replicates 2 and 3 (`build`: reuse rep1's AF2 MSA) | `05_run_replicate.sh rep2` / `rep3` | `build` ~17 h, `precomputed` ~10 h each | yes, in `tmux` |
 | 6. Aggregate, print tables, compare to reference | `06_report.sh` | 2 min | yes |
 | 7. *Optional:* the 9th model, official AF2 on the MMseqs2 MSA with no templates (`af2_mmseqs2`); re-runs step 6 with 9 models | `07_af2_mmseqs2.sh all` | ~1.7 h per replicate | yes, in `tmux` |
 
@@ -56,11 +91,12 @@ git clone https://github.com/csy0000/Protein-Folding-Benchmark.git
 cd Protein-Folding-Benchmark
 
 cp reproduction/scripts/config.env.example reproduction/config.env
-$EDITOR reproduction/config.env               # set DB_ROOT, COLABFOLD_MMSEQS, GPU
+$EDITOR reproduction/config.env               # set MSA_SOURCE, DB_ROOT, GPU (and COLABFOLD_MMSEQS for build)
 
 bash reproduction/scripts/01_install.sh
 bash reproduction/scripts/00_check_prereqs.sh --stage install
-tmux new -s dbs 'bash reproduction/scripts/02_download_databases.sh --yes-download-4tb all'
+bash reproduction/scripts/02_download_databases.sh precomputed          # MSA_SOURCE=precomputed
+# tmux new -s dbs 'bash reproduction/scripts/02_download_databases.sh --yes-download-4tb all'   # MSA_SOURCE=build
 bash reproduction/scripts/03_prepare_targets.sh
 bash reproduction/scripts/00_check_prereqs.sh  # must end with 0 FAIL
 bash reproduction/scripts/04_smoke_test.sh     # must end with SMOKE TEST: PASS
@@ -88,6 +124,8 @@ are in `results/repro_<rep>_combine/`, or `results/repro_<rep>_combine9/` once s
   ESMFold and OmegaFold are deterministic, so they are also checked per target. Expect all
   8 PASS (9 with step 7; without it, `af2_mmseqs2` is listed as "not run", not as a failure). A WARN is worth a look but is not alarming for the diffusion models (Boltz-2,
   Chai-1, Protenix), whose sampling is not seeded.
+- **With `precomputed`,** `COMPARISON.md` must also report that every MSA build cost equals
+  the published value. Only the inference cost was measured on your machine.
 - **Cost will not match exactly, and that is expected.** It depends on your GPU, CPU and
   disk. `COMPARISON.md` reports ratios (yours / reference) without a verdict. What
   *should* reproduce is the cost **ranking** and the structure of the result. The MSA
@@ -117,7 +155,8 @@ Things that are deliberately pinned, and why:
   whole-benchmark row counts it once.
 - **AF2's MSA is searched once.** Replicate 1 runs the ~20 h database search; replicates 2–3
   reuse its `features.pkl` and only re-run inference with seeds 2 and 3. So AF2's MSA cost
-  is a single (n=1) measurement.
+  is a single (n=1) measurement. In `precomputed` mode, every replicate loads the package's
+  `features.pkl` and replicate 1 is charged the published search cost.
 - **AF2 BFD fallback.** In the reference run, HHblits against full BFD failed for T1185s1
   and T1185s2, and those two used AF2's query-only-BFD fallback preset. The kit applies the
   same fallback automatically to any AF2 target whose full search fails.
@@ -164,7 +203,7 @@ reproduction/
     ├── common.sh             shared helpers + pinned model-repo commits
     ├── 00_check_prereqs.sh   read-only preflight, PASS/WARN/FAIL
     ├── 01_install.sh         repos, envs, TMscore, MMseqs2-GPU (idempotent)
-    ├── 02_download_databases.sh  4.2 TB, refuses without --yes-download-4tb
+    ├── 02_download_databases.sh  `precomputed` (MSA package + AF2 weights), or 4.2 TB with --yes-download-4tb
     ├── 03_prepare_targets.sh targets + 25 RCSB mmCIFs
     ├── 04_smoke_test.sh      1 target end to end, checks against reference
     ├── 05_run_replicate.sh   one replicate (or `all`), resumable

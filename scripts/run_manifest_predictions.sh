@@ -229,6 +229,24 @@ while IFS=, read -r domain_id fasta_path should_use; do
         af2_reuse_features=""
       fi
     fi
+    # Precomputed MSAs (reproduction kit, MSA_SOURCE=precomputed). AF2_REUSE_FEATURES_COST_ROOT
+    # charges reused AF2 features their published build cost; COLABFOLD_PRECOMPUTED_MSA_ROOT
+    # replaces colabfold_search with a published A3M whose cost is read from
+    # COLABFOLD_PRECOMPUTED_COST_ROOT. A missing file fails the prediction rather than
+    # silently searching databases that a precomputed setup does not have.
+    af2_reuse_cost=""
+    if [[ "$model" == "af2" && -n "$af2_reuse_features" && -n "${AF2_REUSE_FEATURES_COST_ROOT:-}" ]]; then
+      af2_reuse_cost="${AF2_REUSE_FEATURES_COST_ROOT}/${domain_id}/af2/precomputed_cost.json"
+      command="AF2_REUSE_FEATURES_COST_FROM=${af2_reuse_cost} ${command}"
+    fi
+    colabfold_precomputed_a3m=""
+    colabfold_precomputed_cost=""
+    if [[ "$model" == "colabfold" && -n "${COLABFOLD_PRECOMPUTED_MSA_ROOT:-}" ]]; then
+      colabfold_precomputed_a3m="$(find "${COLABFOLD_PRECOMPUTED_MSA_ROOT}/${domain_id}" -maxdepth 1 -name '*.a3m' 2>/dev/null | head -1)"
+      colabfold_precomputed_a3m="${colabfold_precomputed_a3m:-${COLABFOLD_PRECOMPUTED_MSA_ROOT}/${domain_id}/<missing>.a3m}"
+      colabfold_precomputed_cost="${COLABFOLD_PRECOMPUTED_COST_ROOT:-<unset>}/${domain_id}"
+      command="COLABFOLD_PRECOMPUTED_A3M=${colabfold_precomputed_a3m} COLABFOLD_PRECOMPUTED_COST_DIR=${colabfold_precomputed_cost} ${command}"
+    fi
     if [[ "$DRY_RUN" -eq 1 ]]; then
       echo "[dry-run] ${command}"
       continue
@@ -293,6 +311,9 @@ PY
       rc=1
     elif [[ "$model" == "colabfold" || "$model" == "colabfold_nomsa" || "$model" == "af2" || "$model" == "af2_mmseqs2" ]]; then
       AF2_REUSE_FEATURES_FROM="$af2_reuse_features" \
+        AF2_REUSE_FEATURES_COST_FROM="$af2_reuse_cost" \
+        COLABFOLD_PRECOMPUTED_A3M="$colabfold_precomputed_a3m" \
+        COLABFOLD_PRECOMPUTED_COST_DIR="$colabfold_precomputed_cost" \
         AF2_MSA_SOURCE="$([[ "$model" == "af2_mmseqs2" ]] && echo colabfold_mmseqs2_shared || echo "${AF2_MSA_SOURCE:-}")" \
         bash "$runner" "$fasta_path" "$output_dir" "$PREDICTION_COUNT" >"$log_file" 2>&1
       rc=$?

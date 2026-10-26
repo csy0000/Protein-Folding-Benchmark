@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# End-to-end smoke test on ONE target (T1104, 117 residues): all 8 models, the full AF2
-# database search, combine, references, scoring. ~1-2 h. Also downloads every model's
-# weights on first use. Run this before committing days of GPU time to 05_run_replicate.sh.
+# End-to-end smoke test on ONE target (T1104, 117 residues): all 8 models, the MSAs
+# (MSA_SOURCE=build: the full AF2 database search and a MMseqs2 search; precomputed: the
+# package's MSAs), combine, references, scoring. ~1-2 h with build, minutes with precomputed.
+# Also downloads every model's weights on first use. Run this before committing days of
+# GPU time to 05_run_replicate.sh.
 #
 #   bash reproduction/scripts/04_smoke_test.sh
 #

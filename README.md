@@ -220,6 +220,8 @@ Environment YAML files are in `envs/`. See `model-installation/` for per-model s
 ## Reproduction
 
 > **To reproduce the current n=3 results on a new machine, use the kit in [`reproduction/`](reproduction/README.md).** It installs the pinned environments, downloads the databases, runs 3 replicates and prints the same tables, along with a PASS/FAIL comparison against these results. It is written to be driven by a Claude agent ([`reproduction/agent_instruction.md`](reproduction/agent_instruction.md)). The steps below document the original single-run pipeline.
+>
+> The kit can also skip the MSA searches: with `MSA_SOURCE=precomputed` every model runs on the published MSAs (a ~180 MB package, 2.1 GB unpacked, built by `scripts/package_precomputed_msas.py`) instead of the ~4.2 TB databases. Accuracy is reproduced in full and inference cost is measured, while the MSA build runtime, energy and CO₂ reported are the published measurements (ColabFold/MMseqs2 6.55 ± 0.17 h, 574 ± 177 Wh, 273 ± 84 g per replicate; AF2 search 19.8 h, 3,943 Wh, 1,873 g, n=1). The runners take this through environment variables: `COLABFOLD_PRECOMPUTED_A3M` / `COLABFOLD_PRECOMPUTED_COST_DIR` for `runners/run_colabfold.sh`, and `AF2_REUSE_FEATURES_COST_FROM` for AF2 feature reuse.
 
 ### Prerequisites
 

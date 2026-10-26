@@ -211,6 +211,8 @@ def main() -> None:
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--accuracy-csv", type=Path, default=None,
                     help="Also write per-replicate, per-model accuracy as a long CSV.")
+    ap.add_argument("--msa-source", choices=["build", "precomputed"], default="build",
+                    help="precomputed: the MSA build costs are published values; say so in the output")
     args = ap.parse_args()
 
     labels = args.labels or [f"rep{i + 1}" for i in range(len(args.run_dirs))]
@@ -223,6 +225,14 @@ def main() -> None:
     lines = ["# Benchmark results", "", "Replicates:", ""]
     lines += [f"- `{label}` → `{run_dir}`" for label, run_dir in zip(labels, args.run_dirs)]
     lines += [""]
+    if args.msa_source == "precomputed":
+        lines += [
+            "> **MSA source: precomputed.** Every model ran on the published MSAs. The MSA build "
+            "runtime, energy and CO₂ below (MSA build columns, `msa_build`/`msa_features` stages) "
+            "are the published measurements shipped with those MSAs, not this machine's. "
+            "Inference cost is measured on this machine.",
+            "",
+        ]
     lines += accuracy_section(args.run_dirs, labels, args.accuracy_csv)
     lines += cost_section(args.summary_dir)
     lines += msa_section(args.summary_dir)

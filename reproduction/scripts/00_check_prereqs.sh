@@ -67,30 +67,46 @@ if conda env list | awk '{print $1}' | grep -qx folding-benchmark; then
     conda run -n folding-benchmark which "$bin" >/dev/null 2>&1 && pass "$bin in folding-benchmark" || fail "$bin not in folding-benchmark env"
   done
 fi
+# The MSA search tools only run with MSA_SOURCE=build.
+search_tool_missing() { if [[ "$MSA_SOURCE" == "build" ]]; then fail "$@"; else warn "$* (only MSA_SOURCE=build uses it)"; fi; }
 for bin in jackhmmer hhblits hhsearch kalign; do
-  [[ -x "${OPENFOLD_BIN}/${bin}" ]] && pass "${OPENFOLD_BIN}/${bin}" || fail "${OPENFOLD_BIN}/${bin} missing (needed by AF2)"
+  [[ -x "${OPENFOLD_BIN}/${bin}" ]] && pass "${OPENFOLD_BIN}/${bin}" || search_tool_missing "${OPENFOLD_BIN}/${bin} missing (AF2 database search)"
 done
 if [[ -x "$COLABFOLD_MMSEQS" ]]; then
   pass "MMseqs2 $("$COLABFOLD_MMSEQS" version 2>/dev/null)"
 else
-  fail "COLABFOLD_MMSEQS=${COLABFOLD_MMSEQS} not executable"
+  search_tool_missing "COLABFOLD_MMSEQS=${COLABFOLD_MMSEQS} not executable"
 fi
 
 if [[ "$STAGE" == "install" ]]; then
   echo; echo "Summary: ${FAILS} FAIL, ${WARNS} WARN (install stage only)"; exit $(( FAILS > 0 ))
 fi
 
-echo "== Databases"
-for marker in DOWNLOADS_READY COLABDB_READY uniref30_2302_db.GPU_READY colabfold_envdb_202108_db.GPU_READY; do
-  [[ -e "${COLABFOLD_DB}/${marker}" ]] && pass "ColabFold ${marker}" || fail "ColabFold DB not ready: ${COLABFOLD_DB}/${marker} missing"
-done
-for p in uniref90/uniref90.fasta mgnify/mgy_clusters_2022_05.fa \
-         bfd/bfd_metaclust_clu_complete_id30_c90_final_seq.sorted_opt_a3m.ffdata \
-         uniref30/UniRef30_2021_03_a3m.ffdata pdb70/pdb70_a3m.ffdata pdb_mmcif/obsolete.dat \
-         params/params_model_1.npz; do
-  [[ -e "${AF2_DATA_DIR}/${p}" ]] && pass "AF2 ${p}" || fail "AF2 DB missing: ${AF2_DATA_DIR}/${p}"
-done
-[[ -d "${AF2_DATA_DIR}/pdb_mmcif/mmcif_files" ]] && pass "AF2 pdb_mmcif/mmcif_files" || fail "AF2 pdb_mmcif/mmcif_files missing"
+echo "== MSA inputs (MSA_SOURCE=${MSA_SOURCE})"
+if [[ "$MSA_SOURCE" == "precomputed" ]]; then
+  if precomputed_msas_ready; then
+    pass "precomputed MSAs verified at ${PRECOMPUTED_MSA_DIR}"
+  else
+    fail "precomputed MSAs not downloaded/verified at ${PRECOMPUTED_MSA_DIR} (run 02_download_databases.sh precomputed)"
+  fi
+  n_a3m="$(find "${PRECOMPUTED_MSA_DIR}/mmseqs2" -name '*.a3m' 2>/dev/null | wc -l)"
+  n_pkl="$(find "${PRECOMPUTED_MSA_DIR}/af2/predictions" -name features.pkl 2>/dev/null | wc -l)"
+  (( n_a3m >= 45 )) && pass "${n_a3m} MMseqs2 A3Ms" || fail "only ${n_a3m}/45 MMseqs2 A3Ms in the package"
+  (( n_pkl >= 45 )) && pass "${n_pkl} AF2 feature sets" || fail "only ${n_pkl}/45 AF2 features.pkl in the package"
+  [[ -e "${AF2_DATA_DIR}/params/params_model_1.npz" ]] && pass "AF2 params/params_model_1.npz" \
+    || fail "AF2 weights missing: ${AF2_DATA_DIR}/params/params_model_1.npz (run 02_download_databases.sh precomputed)"
+else
+  for marker in DOWNLOADS_READY COLABDB_READY uniref30_2302_db.GPU_READY colabfold_envdb_202108_db.GPU_READY; do
+    [[ -e "${COLABFOLD_DB}/${marker}" ]] && pass "ColabFold ${marker}" || fail "ColabFold DB not ready: ${COLABFOLD_DB}/${marker} missing"
+  done
+  for p in uniref90/uniref90.fasta mgnify/mgy_clusters_2022_05.fa \
+           bfd/bfd_metaclust_clu_complete_id30_c90_final_seq.sorted_opt_a3m.ffdata \
+           uniref30/UniRef30_2021_03_a3m.ffdata pdb70/pdb70_a3m.ffdata pdb_mmcif/obsolete.dat \
+           params/params_model_1.npz; do
+    [[ -e "${AF2_DATA_DIR}/${p}" ]] && pass "AF2 ${p}" || fail "AF2 DB missing: ${AF2_DATA_DIR}/${p}"
+  done
+  [[ -d "${AF2_DATA_DIR}/pdb_mmcif/mmcif_files" ]] && pass "AF2 pdb_mmcif/mmcif_files" || fail "AF2 pdb_mmcif/mmcif_files missing"
+fi
 
 echo "== Weights (weights/; every model downloads its own on first use, i.e. during 04_smoke_test.sh)"
 [[ -f weights/colabfold/params/params_model_1.npz ]] && pass "colabfold/openfold params" || warn "weights/colabfold/params/params_model_1.npz not yet downloaded"
@@ -105,7 +121,7 @@ n_cif="$(find data/cache/rcsb -name '*.cif' 2>/dev/null | wc -l)"
 (( n_cif >= 25 )) && pass "${n_cif} reference mmCIFs cached" || fail "only ${n_cif}/25 reference mmCIFs in data/cache/rcsb (run 03_prepare_targets.sh)"
 
 echo "== Disk"
-for d in "$REPO_ROOT" "$DB_ROOT"; do
+for d in "$REPO_ROOT" "$DB_ROOT" "$(dirname "$PRECOMPUTED_MSA_DIR")"; do
   [[ -d "$d" ]] || continue
   free_gb="$(df -BG --output=avail "$d" | tail -1 | tr -dc 0-9)"
   echo "         ${d}: ${free_gb} GB free"

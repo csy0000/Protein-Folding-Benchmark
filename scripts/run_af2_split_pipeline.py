@@ -299,6 +299,43 @@ def load_reused_features(features_dir: Path) -> dict[str, Any]:
         return pickle.load(f)
 
 
+def load_precomputed_cost(args: argparse.Namespace) -> dict[str, Any]:
+    path = Path(args.reuse_features_cost_from)
+    if not path.is_file():
+        raise SystemExit(f"--reuse-features-cost-from given but no file at {path}")
+    return json.loads(path.read_text())
+
+
+def precomputed_feature_row(args: argparse.Namespace, target_id: str, sequence: str, reuse_dir: Path) -> dict[str, Any]:
+    """msa_features stage row carrying the published measurement of the reused features.
+
+    Also copies that stage's CodeCarbon CSV into this run's carbon dir, because the
+    device-energy tables are built from those CSVs.
+    """
+    cost_path = Path(args.reuse_features_cost_from)
+    published = load_precomputed_cost(args)["af2_feature_stage"]
+    for csv_path in sorted((cost_path.parent / "carbon").glob("*_msa_features_emissions.csv")):
+        args.carbon_output_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(csv_path, args.carbon_output_dir / csv_path.name)
+    row = stage_row(
+        args,
+        target_id,
+        sequence,
+        "msa_features",
+        "precomputed",
+        0,
+        float(published["stage_runtime_sec"]),
+        {},
+        reuse_dir,
+        f"Precomputed AlphaFold2 features from {reuse_dir}; no database search performed. Runtime, "
+        f"energy and CO2 are the published measurement from {cost_path}.",
+    )
+    for key in ("stage_carbon_emissions_kg", "stage_carbon_emissions_g", "stage_energy_consumed_kwh",
+                "stage_carbon_country_iso_code", "stage_carbon_intensity_mode", "stage_carbon_intensity_g_per_kwh"):
+        row[key] = published.get(key, "")
+    return row
+
+
 def run_inference_stage(
     args: argparse.Namespace,
     target_id: str,
@@ -386,6 +423,11 @@ def write_metadata(
     inference_carbon_g = float_value(inference_row, "stage_carbon_emissions_g")
     feature_energy = float_value(feature_row, "stage_energy_consumed_kwh")
     inference_energy = float_value(inference_row, "stage_energy_consumed_kwh")
+    # Precomputed features charged their published cost: account them like a run that
+    # searched (a builder), not like a later replicate's free reuse.
+    precomputed = bool(args.reuse_features_from and args.reuse_features_cost_from)
+    reused = bool(args.reuse_features_from) and not precomputed
+    db_preset = (load_precomputed_cost(args).get("af2_db_preset") or args.db_preset) if precomputed else args.db_preset
     metadata = {
         "target_id": target_id,
         "model": "af2_mmseqs2" if args.msa_source == "colabfold_mmseqs2_shared" else "af2",
@@ -398,13 +440,15 @@ def write_metadata(
         "source_files": [item["pdb_path"] for item in ranked],
         "msa_used": "true",
         "msa_source": args.msa_source,
-        "msa_mode": "colabfold_a3m" if args.msa_source == "colabfold_mmseqs2_shared" else msa_mode_for_preset(args.db_preset),
+        "msa_mode": "colabfold_a3m" if args.msa_source == "colabfold_mmseqs2_shared" else msa_mode_for_preset(db_preset),
         "msa_database": "alphafold",
         "msa_database_path": str(args.data_dir),
-        "msa_generation_included_in_timing": "false" if args.reuse_features_from else "true",
-        "msa_generation_included_in_carbon": "false" if args.reuse_features_from else "true",
-        "msa_reused": "true" if args.reuse_features_from else "false",
+        "msa_generation_included_in_timing": "false" if reused else "true",
+        "msa_generation_included_in_carbon": "false" if reused else "true",
+        "msa_reused": "true" if reused else "false",
         "msa_reused_from": str(args.reuse_features_from) if args.reuse_features_from else "",
+        "msa_precomputed": "true" if precomputed else "false",
+        "msa_cost_source": f"published:{args.reuse_features_cost_from}" if precomputed else ("reused_free" if reused else "measured"),
         "msa_feature_runtime_sec": f"{feature_runtime:.6f}",
         "msa_feature_carbon_emissions_g": feature_carbon_g,
         "msa_feature_energy_consumed_kwh": feature_energy,
@@ -414,7 +458,7 @@ def write_metadata(
         "total_runtime_sec": f"{feature_runtime + inference_runtime:.6f}",
         "total_carbon_emissions_g": feature_carbon_g + inference_carbon_g,
         "total_energy_consumed_kwh": feature_energy + inference_energy,
-        "af2_db_preset": args.db_preset,
+        "af2_db_preset": db_preset,
         "af2_model_preset": args.model_preset,
         "af2_params_dir": str(args.data_dir / "params"),
         "af2_data_dir": str(args.data_dir),
@@ -456,6 +500,16 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--reuse-features-cost-from",
+        default=os.environ.get("AF2_REUSE_FEATURES_COST_FROM", ""),
+        help=(
+            "precomputed_cost.json of the run that built the reused features (reproduction kit, "
+            "precomputed MSAs). Charges that run's measured MSA/feature runtime, energy and CO2 "
+            "instead of zero, and copies its CodeCarbon CSV, so the cost tables match a run "
+            "that searched. Without it, reused features cost nothing (later replicates)."
+        ),
+    )
+    parser.add_argument(
         "--msa-source",
         default=os.environ.get("AF2_MSA_SOURCE") or "alphafold2_default",
         help="Recorded in metadata.json. colabfold_mmseqs2_shared marks af2_mmseqs2 runs, whose "
@@ -490,7 +544,14 @@ def main() -> None:
     inference_dir = args.output_dir / "af2_inference"
 
     try:
-        if args.reuse_features_from:
+        if args.reuse_features_from and args.reuse_features_cost_from:
+            reuse_dir = Path(args.reuse_features_from)
+            feature_dict = load_reused_features(reuse_dir)
+            feature_row = precomputed_feature_row(args, target_id, sequence, reuse_dir)
+            append_stage_rows(args.stage_metadata_csv, [feature_row])
+            if args.stage_metadata_csv != args.output_dir / "af2_stage_metadata.csv":
+                append_stage_rows(args.output_dir / "af2_stage_metadata.csv", [feature_row])
+        elif args.reuse_features_from:
             reuse_dir = Path(args.reuse_features_from)
             feature_dict = load_reused_features(reuse_dir)
             feature_row = stage_row(

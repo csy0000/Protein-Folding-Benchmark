@@ -19,8 +19,10 @@ Read `reproduction/README.md` once for context before starting.
 ## Ground rules
 
 1. **Ask before anything expensive or irreversible.** Before each of these, get an explicit yes:
-   - starting the 4.2 TB database download (step 2);
-   - starting the replicates (step 5, ~70 h of exclusive machine time);
+   - the MSA source (step 0): the person chooses, never you;
+   - starting the 4.2 TB database download (step 2B, `MSA_SOURCE=build` only);
+   - starting the replicates (step 5: ~31 h of exclusive machine time with precomputed
+     MSAs, ~70 h when building them);
    - using `sudo`, installing system packages, or touching the NVIDIA driver;
    - deleting anything outside `reproduction_output/` and `results/repro_*`.
 2. **One GPU job at a time.** Never run two replicates, or a replicate and the smoke test,
@@ -35,7 +37,42 @@ Read `reproduction/README.md` once for context before starting.
    step, command, outcome, any fix you applied. They will need it if something has to be
    debugged later.
 
-## Step 0: Configure and check the machine
+## Step 0: Choose the MSA source (ask the person), then configure
+
+Six of the nine models need a multiple sequence alignment (MSA) per target, and building
+those MSAs is what needs the big sequence databases. The published MSAs can be reused
+instead. **Before anything else, ask the person which they want.** Don't choose for them,
+and don't start a download before they answer. Ask in these words (adapt the language,
+keep the numbers):
+
+> *"Before we start, one choice: where should the MSAs (the sequence alignments six of the
+> models need) come from?*
+>
+> ***A. Reuse the published MSAs (recommended unless you want to measure the MSA cost
+> yourself).*** *We download a ~180 MB package (2.1 GB unpacked) with the exact MSAs the
+> published run used, plus the 5.3 GB AlphaFold2 weights. No sequence databases, no MSA
+> search. The MSA cost in the results is the published measurement, not this machine's:*
+>
+> | *MSA* | *Runtime* | *Energy* | *CO₂* |
+> |---|---:|---:|---:|
+> | *ColabFold/MMseqs2 (per replicate)* | *6.55 ± 0.17 h* | *574 ± 177 Wh* | *273 ± 84 g* |
+> | *Official AlphaFold2 search (once)* | *19.8 h* | *3,943 Wh* | *1,873 g* |
+>
+> *Accuracy is fully reproduced, and inference runtime, energy and CO₂ are measured on
+> this machine. Setup takes about an hour and the three replicates about 31 h.*
+>
+> ***B. Build the MSAs from the sequence databases, like the reference run.*** *We download
+> ~4.2 TB of databases (1–3 days, needs ≥ 4.5 TB free disk and ≥ 128 GB RAM), and the
+> replicates take about 70 h because they include the ~20 h AlphaFold2 search and a ~6.5 h
+> MMseqs2 search per replicate. The MSA cost is then measured on this machine too.*
+>
+> *Which do you prefer?"*
+
+Write the answer into `reproduction/config.env` as `MSA_SOURCE=precomputed` (A) or
+`MSA_SOURCE=build` (B), and note it in `AGENT_LOG.md`. Every script refuses to run while
+`MSA_SOURCE` is empty. Both paths run the same model code on the same MSAs: the MMseqs2
+search returned byte-identical A3Ms in all three published replicates, so option A feeds
+the models exactly what option B would.
 
 ```bash
 cp reproduction/scripts/config.env.example reproduction/config.env
@@ -45,7 +82,9 @@ Edit `reproduction/config.env` together with the person:
 
 | Variable | How to choose it |
 |---|---|
-| `DB_ROOT` | A directory on a disk with **≥ 4.5 TB free**, outside the repo. Check with `df -h`. |
+| `MSA_SOURCE` | `precomputed` or `build`, from the person's answer above. |
+| `PRECOMPUTED_MSA_DIR`, `PRECOMPUTED_MSA_URL`, `PRECOMPUTED_MSA_SHA256` | Option A only. Keep the shipped URL and checksum. Put the directory on any disk with ≥ 3 GB free. |
+| `DB_ROOT` | Option B: a directory on a disk with **≥ 4.5 TB free**, outside the repo (check with `df -h`). Option A: any disk with ≥ 10 GB free; only the AlphaFold2 weights go there. |
 | `COLABFOLD_MMSEQS` | Where the MMseqs2 binary will be installed, e.g. `$HOME/software/mmseqs/bin/mmseqs`. Step 1 installs it there. |
 | `GPU` | Index of the GPU to use (`nvidia-smi` lists them). Pick a healthy card with ≥ 24 GB that nobody else uses. |
 | everything else | Leave as is. These settings pin the run to the reference. |
@@ -61,7 +100,7 @@ the person** if any of these FAIL, since you cannot fix them yourself:
 
 - `nvidia-smi` fails: the NVIDIA driver is missing or broken and needs an administrator.
 - GPU memory is below 20 GB: the benchmark may not fit, so they should decide whether to go on.
-- RAM is below 128 GB: AF2's search and MMseqs2 will likely fail or swap.
+- RAM is below 128 GB (option B only): AF2's search and MMseqs2 will likely fail or swap.
 
 If `conda` is not installed, install Miniforge for the user (no root needed):
 
@@ -100,7 +139,33 @@ machines, the usual problems and their fixes are:
 The final lines of `01_install.sh envs` print GPU visibility for chai1 (torch), colabfold
 (jax) and af2 (jax). All three must show the GPU.
 
-## Step 2: Download databases (needs the person's OK; 1–3 days)
+## Step 2: Get the MSA inputs
+
+### 2A. `MSA_SOURCE=precomputed` (minutes to an hour)
+
+```bash
+bash reproduction/scripts/02_download_databases.sh precomputed
+```
+
+This downloads the package (177 MB, hosted on Google Drive; the shipped
+`PRECOMPUTED_MSA_URL` is its direct-download link) from `PRECOMPUTED_MSA_URL`, checks the tarball against
+`PRECOMPUTED_MSA_SHA256`, unpacks it into `PRECOMPUTED_MSA_DIR`, checks every file against
+the package's `SHA256SUMS`, and then downloads the AlphaFold2 weights into
+`${AF2_DATA_DIR}/params`. It needs `wget` and `aria2c`.
+
+**Success:** `Precomputed MSAs verified: 45 MMseqs2 A3Ms, 45 AF2 feature sets` and a
+`params_model_1.npz` under `${AF2_DATA_DIR}/params`.
+
+If the download fails or yields an HTML page instead of a gzip archive, fetch the package by
+hand from https://drive.google.com/file/d/1pt8Fnr8DrkWra5tDtMM0QZAecGxri0_h/view, save it
+as `$(dirname PRECOMPUTED_MSA_DIR)/precomputed_msas_v1.tar.gz`, and re-run the command (it
+resumes from that file and still checks its SHA-256). If `PRECOMPUTED_MSA_URL` is empty, ask
+the person where the package is. A copy that has
+already been unpacked so that `${PRECOMPUTED_MSA_DIR}/SHA256SUMS` exists is also accepted;
+the same command then only verifies it. A checksum mismatch means a corrupt download:
+delete the tarball and the directory and re-run.
+
+### 2B. `MSA_SOURCE=build` (needs the person's OK; 1–3 days)
 
 Tell the person: *"The next step downloads about 4.2 TB of sequence databases to
 `<DB_ROOT>`. It takes one to three days and can be resumed if interrupted. OK to start?"*
@@ -131,7 +196,9 @@ When the downloads have finished:
 bash reproduction/scripts/00_check_prereqs.sh
 ```
 
-**Success:** `0 FAIL`. WARNs about weights are expected; step 4 downloads them.
+**Success:** `0 FAIL`. WARNs about weights are expected; step 4 downloads them. With
+`MSA_SOURCE=precomputed`, WARNs about MMseqs2 and jackhmmer/HHblits are expected too: only
+the database search uses them.
 
 ## Step 4: Smoke test (1–2 h)
 
@@ -139,8 +206,10 @@ bash reproduction/scripts/00_check_prereqs.sh
 tmux new -d -s smoke 'bash reproduction/scripts/04_smoke_test.sh > reproduction_output/logs/smoke_console.log 2>&1'
 ```
 
-This runs target T1104 through all 8 models, including the full AF2 database search, then
-combines, builds references and scores it. On first use every model also downloads its
+This runs target T1104 through all 8 models, then combines, builds references and scores
+it. With `MSA_SOURCE=build` this includes the full AF2 database search and a MMseqs2
+search; with `precomputed` both are replaced by the package's MSAs and the smoke test is
+much quicker. On first use every model also downloads its
 weights (~30 GB total) into `weights/`.
 
 **Success:** the console log ends with `SMOKE TEST: PASS`, and the per-model table shows
@@ -155,6 +224,8 @@ If a model fails, open its per-model log. The runner's error is near the end. Ty
 | `COLABFOLD_DB does not exist` / `not executable` | Fix `COLABFOLD_DB` / `COLABFOLD_MMSEQS` in `config.env`. |
 | colabfold_search error mentioning GPU / `.idx` | DB was not built with `GPU=1`. Re-run step 2 for colabfold. |
 | openfold/boltz2/protenix: `SHARED_MSA_A3M_FILE=<missing>` | ColabFold failed first; fix ColabFold. These three reuse its MSA. |
+| colabfold: `COLABFOLD_PRECOMPUTED_A3M is not a non-empty file` | Precomputed package missing or incomplete. Re-run `02_download_databases.sh precomputed`. |
+| af2 (precomputed): `running full MSA search`, then jackhmmer errors | The package has no `features.pkl` for that target. Re-run `02_download_databases.sh precomputed`; never let it search. |
 | af2: HHblits/jackhmmer not found | `OPENFOLD_BIN` must point at the `openfold` env's `bin/` (left empty, it is auto-detected). |
 | af2: HHblits BFD failure | Handled automatically (query-only-BFD fallback, as in the reference). Only a failure *after* the retry needs attention. |
 | protenix: checkpoint download / name error | Keep `PROTENIX_MODEL_NAME=protenix_base_default_v1.0.0`. If auto-download fails, get that checkpoint from the Protenix GitHub release and place it at `weights/protenix/checkpoint/protenix_base_default_v1.0.0.pt`. |
@@ -168,10 +239,15 @@ Report the smoke result and the per-model runtimes to the person
 
 ## Step 5: The three replicates (needs the person's OK; ~70 h)
 
-Tell the person: *"The smoke test passed. The full benchmark is 3 replicates × 45 targets ×
-8 models. Expect about 37 h for replicate 1 (it includes AF2's database search) and about
-17 h each for replicates 2 and 3, roughly 3 days in total, on hardware like the reference
-(1 × RTX A5000). Nothing else should run on this machine meanwhile. OK to start?"*
+Tell the person (numbers for hardware like the reference, 1 × RTX A5000):
+
+- `MSA_SOURCE=precomputed`: *"The smoke test passed. The full benchmark is 3 replicates × 45
+  targets × 8 models. With the precomputed MSAs, each replicate takes about 10–11 h, about
+  31 h in total. Nothing else should run on this machine meanwhile. OK to start?"*
+- `MSA_SOURCE=build`: *"The smoke test passed. The full benchmark is 3 replicates × 45
+  targets × 8 models. Expect about 37 h for replicate 1 (it includes AF2's database search)
+  and about 17 h each for replicates 2 and 3, roughly 3 days in total. Nothing else should
+  run on this machine meanwhile. OK to start?"*
 
 After they say yes:
 
@@ -206,8 +282,9 @@ If a gate fails, the script stops before wasting hours.
    quickly, because everything resumes.
 
 Re-running a single replicate: `bash reproduction/scripts/05_run_replicate.sh rep2`.
-Replicates 2 and 3 need replicate 1's AF2 output (`results/repro_rep1_af2/`), so **never
-delete it**.
+With `MSA_SOURCE=build`, replicates 2 and 3 need replicate 1's AF2 output
+(`results/repro_rep1_af2/`), so **never delete it**. With `precomputed`, every replicate
+reads AF2's features from the package instead.
 
 **Success per replicate:** its log ends with `===== repN: DONE` and a table of 8 models,
 each with `45` targets ok.
@@ -219,6 +296,9 @@ bash reproduction/scripts/06_report.sh
 ```
 
 **Success:** exit code 0 and `COMPARISON.md` ends with `Overall accuracy verdict: PASS`.
+With `MSA_SOURCE=precomputed`, `COMPARISON.md` also has a section "MSA build cost
+(precomputed MSAs)". It must say that all MSA build costs equal the published values; a
+mismatch is a pipeline problem (the script then exits 1), not a hardware difference.
 
 ### Interpreting the comparison
 
@@ -238,6 +318,10 @@ bash reproduction/scripts/06_report.sh
     target's own PDB ID (listed in `reproduction/reference/casp15_casp16_targets_45.csv`).
 - **Cost ratios** are informational. Different hardware gives different numbers. Point out
   whether the *ranking* of models by cost matches the reference.
+- **Precomputed MSAs:** the MSA build parts of every total (and the "MSA build" rows of
+  the stage table) are the published numbers by construction. Compare this machine only on
+  inference. Say this explicitly in the final report, because the whole-benchmark totals
+  still include the published MSA hours that this machine did not spend.
 
 ## Step 7 (optional): AlphaFold2 with an MMseqs2 MSA (`af2_mmseqs2`, the 9th model)
 
@@ -324,7 +408,8 @@ Ask the person before starting. It is ~5 h of GPU time, and nothing else may run
 - The **paired** per-target difference `af2_mmseqs2 − af2` (mean, std, and how many targets
   improve or worsen), because the two share everything except the MSA.
 - Cost: MSA build time/energy for MMseqs2 (≈ 6.5 h / 45 targets in the reference) vs
-  jackhmmer/HHblits (≈ 19.8 h, n=1). This is the cost side of the same comparison.
+  jackhmmer/HHblits (≈ 19.8 h, n=1). This is the cost side of the same comparison. (With
+  precomputed MSAs these are the published values.)
 - One sentence that answers the question: *how much accuracy does AF2 lose or gain with the
   ~3× cheaper GPU-MMseqs2 MSA?*
 - The `af2_mmseqs2` verdict in `COMPARISON.md`. Reference: 0.8752 ± 0.0014 lDDT-Cα; paired
@@ -338,6 +423,8 @@ Write it in plain language, at most one screen:
 1. Whether the reproduction succeeded (the verdict), in one sentence.
 2. The accuracy table from `reproduction_output/RESULTS.md`, next to the reference values.
 3. Cost: total machine time used, and how this machine's speed compares with the reference.
+   With precomputed MSAs, say that MSA cost is the published measurement and only
+   inference was measured here.
 4. Anything you had to change from the defaults (env pins, GPU swaps, reruns), from `AGENT_LOG.md`.
 5. Where the files are: `reproduction_output/` for summaries, `results/repro_rep*_combine/`
    for structures and per-target scores.
@@ -348,7 +435,12 @@ Write it in plain language, at most one screen:
   charged the shared MSA that colabfold built. This is intended ("attributed cost"). Never
   sum per-model totals; the whole-benchmark table counts the MSA once.
 - **AF2 costs ~20 h in replicate 1 and ~1.7 h in replicates 2–3.** Replicates 2–3 reuse rep1's
-  MSA features by design. Its MSA cost is n=1.
+  MSA features by design. Its MSA cost is n=1. With precomputed MSAs, replicate 1 shows the
+  same ~20 h although it actually ran for ~1.7 h: it is charged the published search.
+- **With precomputed MSAs, colabfold's metadata says `msa_reused: false`.** It is accounted
+  as the MSA builder (charged the published build cost), so the shared MSA is still counted
+  once in the whole-benchmark totals. `msa_precomputed: true` and `msa_cost_source` in its
+  `metadata.json` record where the cost came from.
 - **`msa_build_included_in_runtime` says `false` for openfold/protenix** even though their
   totals include the MSA. This is a known stale column, so don't "fix" totals based on it.
 - **esmfold/omegafold show ± 0.0000.** They are deterministic, so this is correct.
