@@ -23,8 +23,8 @@ way with `MSA_SOURCE` in `config.env`. An agent following `agent_instruction.md`
 
 | | `precomputed` (reuse the published MSAs) | `build` (search the databases, like the reference) |
 |---|---|---|
-| Download | ~180 MB package (2.1 GB unpacked) + 5.3 GB AF2 weights | ~4.2 TB of sequence databases (1–3 days) |
-| Compute for 3 replicates | ~31 h | ~70 h |
+| Download | ~480 MB package (6.2 GB unpacked) + 5.3 GB AF2 weights | ~4.2 TB of sequence databases (1–3 days) |
+| Compute for 3 replicates | ~31 h | ~111 h |
 | RAM | only what model inference needs | ≥ 128 GB for jackhmmer and MMseqs2 |
 | Accuracy | fully reproduced, the MSAs are the same bytes | fully reproduced |
 | Inference runtime / energy / CO₂ | measured on your machine | measured on your machine |
@@ -35,16 +35,18 @@ The published MSA build cost that `precomputed` reports, summed over the 45 targ
 | MSA | Runtime | Energy | CO₂ |
 |---|---:|---:|---:|
 | ColabFold/MMseqs2, per replicate (n=3) | 6.55 ± 0.17 h | 574 ± 177 Wh | 273 ± 84 g |
-| Official AlphaFold2 search, once (n=1) | 19.8 h | 3,943 Wh | 1,873 g |
+| Official AlphaFold2 search, per replicate (n=3) | 19.81 ± 0.02 h | 3,883 ± 52 Wh | 1,844 ± 25 g |
 
-The package (`precomputed_msas_v1.tar.gz`, 177 MB) is on Google Drive:
-https://drive.google.com/file/d/1pt8Fnr8DrkWra5tDtMM0QZAecGxri0_h/view
-(SHA-256 `ad5509f543582679d13a29d8eadf59316895aa0853850bc270f490d064a0dadc`).
-`02_download_databases.sh precomputed` downloads and verifies it; you do not need to fetch it by hand.
+The package is on Google Drive; `PRECOMPUTED_MSA_URL` and `PRECOMPUTED_MSA_SHA256` in
+`config.env` point to it, and `02_download_databases.sh precomputed` downloads and verifies
+it, so you do not need to fetch it by hand.
 
 It holds the MMseqs2 A3M of every target (byte-identical in all three published
-replicates), AF2's `features.pkl` and raw jackhmmer/HHblits MSAs, the per-target CodeCarbon
-records of each build, and a `SHA256SUMS` file. In `precomputed` mode the runners skip
+replicates), each replicate's AF2 `features.pkl` and raw jackhmmer/HHblits MSAs (AF2 searched
+in every replicate, and HHblits returns a few sequences more or fewer each time), the
+per-target CodeCarbon records of each build, and a `SHA256SUMS` file. The older v1 package
+(177 MB) shipped only replicate 1's AF2 search; with it, every replicate loads and is charged
+that one search. In `precomputed` mode the runners skip
 `colabfold_search` and AF2's database search, load these files, and record the published
 cost in place of a measurement (`msa_precomputed: true` in each `metadata.json`). The cost
 tables therefore keep the same MSA + inference structure. `COMPARISON.md` checks that every
@@ -61,7 +63,7 @@ MSA build cost equals the published value.
 | Disk, repo | ~60 GB (weights ~30 GB, predictions ~10 GB, conda envs ~40 GB elsewhere) | |
 | Network | `build`: ~2 TB of compressed data. `precomputed`: ~40 GB | Databases or MSA package, + model weights |
 | Software | `git`, `wget`, `aria2c`, `rsync`, [Miniforge](https://github.com/conda-forge/miniforge) (conda) | |
-| Time | `build`: ~1–3 days of downloads + **~75 h of compute**. `precomputed`: ~2 h of setup + **~36 h of compute** | See the timeline below |
+| Time | `build`: ~1–3 days of downloads + **~115 h of compute**. `precomputed`: ~2 h of setup + **~36 h of compute** | See the timeline below |
 
 You do **not** need root, except possibly for installing the NVIDIA driver or `aria2c`.
 
@@ -75,8 +77,7 @@ You do **not** need root, except possibly for installing the NVIDIA driver or `a
 | 2. `build`: download databases (**4.2 TB**, needs your OK) | `02_download_databases.sh --yes-download-4tb all` | 1–3 days | yes, in `tmux` |
 | 3. Targets + reference mmCIFs | `03_prepare_targets.sh` | 2 min | yes |
 | 4. Smoke test: 1 target, all 8 models | `04_smoke_test.sh` | 1–2 h | yes |
-| 5. Replicate 1 (`build`: includes AF2's ~20 h database search) | `05_run_replicate.sh rep1` | `build` ~37 h, `precomputed` ~11 h | yes, in `tmux` |
-| 5. Replicates 2 and 3 (`build`: reuse rep1's AF2 MSA) | `05_run_replicate.sh rep2` / `rep3` | `build` ~17 h, `precomputed` ~10 h each | yes, in `tmux` |
+| 5. Replicates 1, 2 and 3 (`build`: each includes AF2's ~20 h database search) | `05_run_replicate.sh rep1` / `rep2` / `rep3` | `build` ~37 h, `precomputed` ~10–11 h each | yes, in `tmux` |
 | 6. Aggregate, print tables, compare to reference | `06_report.sh` | 2 min | yes |
 | 7. *Optional:* the 9th model, official AF2 on the MMseqs2 MSA with no templates (`af2_mmseqs2`); re-runs step 6 with 9 models | `07_af2_mmseqs2.sh all` | ~1.7 h per replicate | yes, in `tmux` |
 
@@ -153,10 +154,12 @@ Things that are deliberately pinned, and why:
   Boltz-2, OpenFold and Protenix reuse it. Their cost tables are still charged that MSA
   ("attributed cost"), so per-model rows compare fairly but **must not be summed**. The
   whole-benchmark row counts it once.
-- **AF2's MSA is searched once.** Replicate 1 runs the ~20 h database search; replicates 2–3
-  reuse its `features.pkl` and only re-run inference with seeds 2 and 3. So AF2's MSA cost
-  is a single (n=1) measurement. In `precomputed` mode, every replicate loads the package's
-  `features.pkl` and replicate 1 is charged the published search cost.
+- **AF2 searches its MSA in every replicate.** Each replicate runs the ~20 h database search
+  and inference with seed = replicate number, so AF2's MSA cost is n=3 like everything else.
+  (`AF2_REUSE_ACROSS_REPS=1` reuses replicate 1's `features.pkl` instead and saves ~40 h, but
+  then AF2's MSA cost is a single measurement, unlike the reference.) In `precomputed` mode,
+  each replicate loads that replicate's published `features.pkl` and is charged its published
+  search cost.
 - **AF2 BFD fallback.** In the reference run, HHblits against full BFD failed for T1185s1
   and T1185s2, and those two used AF2's query-only-BFD fallback preset. The kit applies the
   same fallback automatically to any AF2 target whose full search fails.

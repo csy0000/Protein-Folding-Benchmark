@@ -131,7 +131,8 @@ def main() -> None:
                       "AF2 template counts are hits before AF2 keeps the top 4."]
     lines.append("")
 
-    # Cost. af2's MSA is searched once (rep1); af2_mmseqs2 is charged its rep's ColabFold MSA.
+    # Cost. af2 is charged its own search where it ran one; af2_mmseqs2 its rep's ColabFold MSA.
+    af2_searched = []
     lines += ["## Cost per replicate (summed over targets)", "",
               "| Replicate | Model | MSA build (h) | MSA build (kWh) | Inference (h) | Inference (kWh) |",
               "|---|---|---:|---:|---:|---:|"]
@@ -144,8 +145,14 @@ def main() -> None:
             lines.append(f"| {rep} | {model} | {tot['msa_build_runtime_sec'] / 3600:.2f} | "
                          f"{tot['msa_build_energy_consumed_kwh']:.3f} | {tot['inference_runtime_sec'] / 3600:.2f} | "
                          f"{tot['inference_energy_consumed_kwh']:.3f} |")
-    lines += ["", "af2's MSA build is non-zero only in rep1 (later replicates reuse its features). "
-              "af2_mmseqs2's MSA build is that replicate's ColabFold GPU-MMseqs2 search, which "
+            if model == "af2" and tot["msa_build_runtime_sec"] > 0:
+                af2_searched.append(rep)
+    if len(af2_searched) == len(reps):
+        af2_note = "af2 searches its own MSA in every replicate. "
+    else:
+        af2_note = (f"af2's MSA build is non-zero only in {', '.join(af2_searched) or 'no replicate'} "
+                    "(later replicates reuse its features). ")
+    lines += ["", af2_note + "af2_mmseqs2's MSA build is that replicate's ColabFold GPU-MMseqs2 search, which "
               "colabfold, boltz2, openfold and protenix share, so it is not extra cost for the benchmark.", ""]
 
     args.out.parent.mkdir(parents=True, exist_ok=True)

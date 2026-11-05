@@ -35,7 +35,7 @@ PREFIX="results/repro_af2_mmseqs2"
 # AF2's own searched MSAs/features: the plumbing check and the report compare against them.
 if [[ "$MSA_SOURCE" == "precomputed" ]]; then
   require_precomputed_msas
-  AF2_ROOT="${PRECOMPUTED_MSA_DIR}/af2/predictions"
+  AF2_ROOT="$(precomputed_af2_root rep1)"
 else
   AF2_ROOT="results/repro_rep1_af2/predictions"
 fi

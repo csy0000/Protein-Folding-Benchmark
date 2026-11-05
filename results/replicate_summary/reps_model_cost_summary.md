@@ -3,8 +3,8 @@
 Replicates (n=3): rep1, rep2, rep3
 
 - `rep1` -> `/home/chen/projects/Protein-Folding-Benchmark/results/2026-06-09-combine-8models-gpu`
-- `rep2` -> `/home/chen/projects/Protein-Folding-Benchmark/results/20260802_082154_combine-8models-gpu_rep2`
-- `rep3` -> `/home/chen/projects/Protein-Folding-Benchmark/results/20260803_005751_combine-8models-gpu_rep3`
+- `rep2` -> `/home/chen/projects/Protein-Folding-Benchmark/results/20261105_combine-8models-gpu_rep2`
+- `rep3` -> `/home/chen/projects/Protein-Folding-Benchmark/results/20261105_combine-8models-gpu_rep3`
 
 All mean ± std below are **across replicates**, not across targets.
 
@@ -14,8 +14,8 @@ Per-model cost is *attributed* cost: correct for comparing models to each other,
 
 | model | n_reps | msa_role | total runtime (h) | inference runtime (h) | energy (kWh) | CO2 (g) | runtime CV |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| af2 | 3 | builder | 21.57 ± 0.05 | 1.76 ± 0.03 | 4.3503 ± 0.0668 | 2066.4 ± 31.7 | 0.0022 |
 | colabfold | 3 | builder | 8.36 ± 0.18 | 1.81 ± 0.04 | 0.8266 ± 0.2365 | 392.7 ± 112.4 | 0.0212 |
-| af2 | 3 | reuser | not comparable † | 1.75 ± 0.04 | not comparable † | not comparable † | not comparable † |
 | protenix | 3 | reuser | 7.72 ± 0.19 | 1.17 ± 0.03 | 0.7954 ± 0.1196 | 377.8 ± 56.8 | 0.0240 |
 | openfold | 3 | reuser | 7.43 ± 0.17 | 0.88 ± 0.06 | 0.8433 ± 0.1416 | 400.6 ± 67.2 | 0.0230 |
 | boltz2 | 3 | reuser | 7.38 ± 0.17 | 0.82 ± 0.01 | 0.7624 ± 0.1222 | 362.1 ± 58.1 | 0.0231 |
@@ -23,15 +23,13 @@ Per-model cost is *attributed* cost: correct for comparing models to each other,
 | omegafold | 3 | none | 1.42 ± 0.10 | 1.42 ± 0.10 | 0.4419 ± 0.0544 | 209.9 ± 25.8 | 0.0721 |
 | esmfold | 3 | none | 0.78 ± 0.10 | 0.78 ± 0.10 | 0.1669 ± 0.0146 | 79.3 ± 6.9 | 0.1256 |
 
-† af2: the shared MSA is charged in some replicates but not others (deliberate MSA reuse), so the *total* cost mixes accounting with machine variance and no mean ± std over reps is meaningful. The **inference** column is unaffected and is the comparable quantity for these models. Per-rep totals are in reps_per_rep_model_cost.csv.
-
 ## Whole-benchmark cost per replicate (shared MSA counted once)
 
 | rep | inference (h) | MSA dedup (h) | incremental total (h) | naive sum (h) | overcount (h) | CO2 incremental (g) |
 | --- | --- | --- | --- | --- | --- | --- |
 | rep1 | 11.030 | 26.343 | 37.374 | 56.906 | 19.533 | 3300.6 |
-| rep2 | 9.928 | 6.407 | 16.335 | 35.555 | 19.221 | 1404.0 |
-| rep3 | 9.977 | 6.740 | 16.717 | 36.937 | 20.220 | 1455.8 |
+| rep2 | 9.944 | 26.198 | 36.142 | 55.363 | 19.221 | 3247.5 |
+| rep3 | 9.986 | 26.552 | 36.538 | 56.758 | 20.220 | 3286.2 |
 
 ## Energy by device (CPU / GPU / RAM)
 
@@ -39,7 +37,7 @@ From the per-(target, model, stage) CodeCarbon CSVs -- the only device-resolved 
 
 | model | n_reps | CPU (kWh) | GPU (kWh) | RAM (kWh) | measured total (kWh) | GPU share (%) | stage wall time (h) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| af2 | 3 | 0.3731 ± 0.5204 | 0.6755 ± 0.7802 | 0.8115 ± 1.1515 | 1.8602 ± 2.4519 | 44.9 ± 10.0 | 8.78 ± 12.24 |
+| af2 | 3 | 0.9529 ± 0.0183 | 1.4758 ± 0.0869 | 2.0956 ± 0.0395 | 4.5244 ± 0.1447 | 32.6 ± 0.9 | 22.42 ± 0.43 |
 | openfold | 3 | 0.0793 ± 0.0161 | 0.4766 ± 0.1838 | 0.2874 ± 0.0278 | 0.8433 ± 0.1416 | 55.2 ± 11.5 | 7.38 ± 0.17 |
 | colabfold | 3 | 0.0824 ± 0.0018 | 0.4571 ± 0.2356 | 0.2871 ± 0.0063 | 0.8266 ± 0.2365 | 53.1 ± 11.4 | 8.31 ± 0.18 |
 | boltz2 | 3 | 0.0782 ± 0.0157 | 0.4001 ± 0.1644 | 0.2841 ± 0.0282 | 0.7624 ± 0.1222 | 51.2 ± 12.3 | 7.32 ± 0.17 |
@@ -54,7 +52,7 @@ Stages present: inference, msa_build, msa_features. Per-stage and per-replicate 
 
 Tolerance on lDDT-Ca: 0.001. Fixed-seed GPU nondeterminism alone moves lDDT by ~1e-4.
 
-- **af2**: OK, max deviation 0.301579 (exempt: nondeterministic by design)
+- **af2**: OK, max deviation 0.218525 (exempt: nondeterministic by design)
 - **boltz2**: 45 VIOLATION(S), max deviation 0.104716
 - **chai1**: 44 VIOLATION(S), max deviation 0.081816
 - **colabfold**: 8 VIOLATION(S), max deviation 0.005486
@@ -220,7 +218,7 @@ Violations:
 
 ## MSA attribution drift
 
-- **note** af2: charged in [rep1], uncharged in [rep2|rep3]
+None: every model is charged the shared MSA consistently across reps.
 
 ## Dropped (target, model) pairs
 

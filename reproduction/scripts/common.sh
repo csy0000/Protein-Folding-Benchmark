@@ -43,6 +43,18 @@ precomputed_cost_rep() {
   if [[ -d "${PRECOMPUTED_MSA_DIR}/mmseqs2_cost/$1" ]]; then echo "$1"; else echo "rep1"; fi
 }
 
+# AF2 features + published search cost for a kit replicate: af2/<rep>/predictions (package
+# v2, one search per published replicate), rep1's for other labels, or af2/predictions
+# (package v1, which shipped only rep1's search).
+precomputed_af2_root() {
+  local d
+  for d in "${PRECOMPUTED_MSA_DIR}/af2/$1/predictions" "${PRECOMPUTED_MSA_DIR}/af2/rep1/predictions" \
+           "${PRECOMPUTED_MSA_DIR}/af2/predictions"; do
+    [[ -d "$d" ]] && { echo "$d"; return 0; }
+  done
+  die "No AF2 features in ${PRECOMPUTED_MSA_DIR}/af2"
+}
+
 # Same GPU pinning the original replicate driver used. Inside the masked process the
 # chosen physical GPU is exposed as cuda:0.
 export_gpu_env() {

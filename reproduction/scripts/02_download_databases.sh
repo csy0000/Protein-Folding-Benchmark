@@ -67,7 +67,7 @@ precomputed() {
     || die "Checksum mismatch in ${PRECOMPUTED_MSA_DIR}; delete it and re-run"
   touch "${PRECOMPUTED_MSA_DIR}/.verified"
   log "Precomputed MSAs verified: $(find "${PRECOMPUTED_MSA_DIR}/mmseqs2" -name '*.a3m' | wc -l) MMseqs2 A3Ms," \
-      "$(find "${PRECOMPUTED_MSA_DIR}/af2/predictions" -name features.pkl | wc -l) AF2 feature sets"
+      "$(find "${PRECOMPUTED_MSA_DIR}/af2" -name features.pkl | wc -l) AF2 feature sets"
 }
 
 case "${1:-}" in

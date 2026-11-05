@@ -14,18 +14,20 @@ Layout of the package (paths mirror the prediction trees the runners read):
     mmseqs2_cost/<rep>/<target>/msa_build_carbon.json
     mmseqs2_cost/<rep>/<target>/carbon/colabfold_msa_build_emissions.csv
     af2/sequences/<target>.fasta                   FASTA the AF2 search ran on
-    af2/predictions/<target>/af2/af2_features/features.pkl, msas/
-    af2/predictions/<target>/af2/precomputed_cost.json
-    af2/predictions/<target>/af2/carbon/*_msa_features_emissions.csv
+    af2/<rep>/predictions/<target>/af2/af2_features/features.pkl, msas/
+    af2/<rep>/predictions/<target>/af2/precomputed_cost.json
+    af2/<rep>/predictions/<target>/af2/carbon/*_msa_features_emissions.csv
 
-AF2 searched once (rep1); later replicates reused those features, so AF2's MSA cost is n=1.
+AF2 searched in every replicate. Unlike the MMseqs2 A3M, its MSAs are not byte-identical
+across replicates (HHblits returns a few sequences more or fewer), so each replicate's
+features are shipped. (v1 shipped rep1 only, under af2/predictions/.)
 
 Usage (from repo root):
     python scripts/package_precomputed_msas.py \
         --combine-dirs results/20261024_combine-9models-gpu_rep1 \
-                       results/20261024_combine-9models-gpu_rep2 \
-                       results/20261024_combine-9models-gpu_rep3 \
-        --labels rep1 rep2 rep3 --out dist/precomputed_msas_v1
+                       results/20261105_combine-9models-gpu_rep2 \
+                       results/20261105_combine-9models-gpu_rep3 \
+        --labels rep1 rep2 rep3 --version v2 --out dist/precomputed_msas_v2
 """
 
 from __future__ import annotations
@@ -106,20 +108,28 @@ def package_mmseqs2(combine_dirs: list[Path], labels: list[str], out: Path, targ
     return rows
 
 
-def package_af2(combine: Path, label: str, out: Path, targets: list[str]) -> list[dict]:
+def package_af2(combine_dirs: list[Path], labels: list[str], out: Path, targets: list[str]) -> list[dict]:
+    rows = []
+    for combine, label in zip(combine_dirs, labels):
+        rows += package_af2_rep(combine, label, out, targets)
+    return rows
+
+
+def package_af2_rep(combine: Path, label: str, out: Path, targets: list[str]) -> list[dict]:
     rows = []
     for target in targets:
         pred = combine / "predictions" / target / "af2"
         meta = load_json(pred / "metadata.json")
         if str(meta.get("msa_reused", "")).lower() == "true":
-            raise SystemExit(f"{target}: {label} af2 reused its features; pass the replicate that searched")
+            raise SystemExit(f"{target}: {label} af2 reused its features; pass replicates that searched")
         features = resolve(meta["af2_features_dir"])
-        dest = out / "af2" / "predictions" / target / "af2"
+        dest = out / "af2" / label / "predictions" / target / "af2"
         copy(features / "features.pkl", dest / "af2_features" / "features.pkl")
         for msa in sorted((features / "msas").iterdir()):
             copy(msa, dest / "af2_features" / "msas" / msa.name)
         # features_dir = <run>/predictions/<target>/af2/af2_features
-        copy(features.parents[3] / "sequences" / f"{target}.fasta", out / "af2" / "sequences" / f"{target}.fasta")
+        if label == "rep1":
+            copy(features.parents[3] / "sequences" / f"{target}.fasta", out / "af2" / "sequences" / f"{target}.fasta")
         emissions = one(sorted((pred / "carbon").glob("*_msa_features_emissions.csv")), f"{target} AF2 MSA emissions CSV")
         copy(emissions, dest / "carbon" / emissions.name)
         stage = meta["af2_feature_stage"]
@@ -172,7 +182,7 @@ databases. See `reproduction/README.md`.
 | MSA | Used by | Targets | Built in | Files |
 |---|---|---:|---|---|
 | ColabFold/MMseqs2 A3M | colabfold, openfold, boltz2, protenix, af2_mmseqs2 | {n} | every replicate (byte-identical result) | `mmseqs2/<target>/*.a3m` |
-| Official AF2 (jackhmmer/HHblits) + templates | af2 | {n} | rep1 only; later replicates reused it | `af2/predictions/<target>/af2/af2_features/` |
+| Official AF2 (jackhmmer/HHblits) + templates | af2 | {n} | every replicate (a few sequences differ between replicates) | `af2/<rep>/predictions/<target>/af2/af2_features/` |
 
 ## Published MSA build cost (sum over {n} targets)
 
@@ -191,7 +201,7 @@ Check integrity with `sha256sum -c SHA256SUMS` from this directory.
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--combine-dirs", nargs="+", required=True, type=Path,
-                    help="Published per-replicate combine dirs, rep1 first (rep1 must hold the AF2 search)")
+                    help="Published per-replicate combine dirs, rep1 first (each must hold its own AF2 search)")
     ap.add_argument("--labels", nargs="+", required=True)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--version", default="v1")
@@ -207,7 +217,7 @@ def main() -> None:
         raise SystemExit(f"No colabfold predictions under {combine_dirs[0]}")
     out = args.out
     rows = package_mmseqs2(combine_dirs, args.labels, out, targets)
-    rows += package_af2(combine_dirs[0], args.labels[0], out, targets)
+    rows += package_af2(combine_dirs, args.labels, out, targets)
     for line in check_against_reference(rows):
         print(line)
 

@@ -90,7 +90,8 @@ if [[ "$MSA_SOURCE" == "precomputed" ]]; then
     fail "precomputed MSAs not downloaded/verified at ${PRECOMPUTED_MSA_DIR} (run 02_download_databases.sh precomputed)"
   fi
   n_a3m="$(find "${PRECOMPUTED_MSA_DIR}/mmseqs2" -name '*.a3m' 2>/dev/null | wc -l)"
-  n_pkl="$(find "${PRECOMPUTED_MSA_DIR}/af2/predictions" -name features.pkl 2>/dev/null | wc -l)"
+  # Package v2 ships one AF2 search per published replicate (af2/<rep>/), v1 only rep1's.
+  n_pkl="$(find "${PRECOMPUTED_MSA_DIR}/af2" -name features.pkl 2>/dev/null | wc -l)"
   (( n_a3m >= 45 )) && pass "${n_a3m} MMseqs2 A3Ms" || fail "only ${n_a3m}/45 MMseqs2 A3Ms in the package"
   (( n_pkl >= 45 )) && pass "${n_pkl} AF2 feature sets" || fail "only ${n_pkl}/45 AF2 features.pkl in the package"
   [[ -e "${AF2_DATA_DIR}/params/params_model_1.npz" ]] && pass "AF2 params/params_model_1.npz" \

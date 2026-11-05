@@ -192,7 +192,7 @@ PY
 
 IFS=',' read -r -a MODEL_LIST <<< "$MODELS"
 
-while IFS=, read -r domain_id fasta_path should_use; do
+while IFS=, read -r -u 3 domain_id fasta_path should_use; do
   [[ "$domain_id" == "domain_id" ]] && continue
   for model in "${MODEL_LIST[@]}"; do
     runner="$(runner_for_model "$model")"
@@ -303,7 +303,7 @@ PY
             --carbon-dir "${output_dir}/carbon" \
             --label "${domain_id}_${model}_inference" \
             -- \
-            bash "$runner" "$fasta_path" "$output_dir" "$PREDICTION_COUNT" >"$log_file" 2>&1
+            bash "$runner" "$fasta_path" "$output_dir" "$PREDICTION_COUNT" >"$log_file" 2>&1 </dev/null
         rc=$?
       fi
     elif [[ "$model" == "af2_mmseqs2" && ! -s "${af2_reuse_features}/features.pkl" ]]; then
@@ -315,7 +315,7 @@ PY
         COLABFOLD_PRECOMPUTED_A3M="$colabfold_precomputed_a3m" \
         COLABFOLD_PRECOMPUTED_COST_DIR="$colabfold_precomputed_cost" \
         AF2_MSA_SOURCE="$([[ "$model" == "af2_mmseqs2" ]] && echo colabfold_mmseqs2_shared || echo "${AF2_MSA_SOURCE:-}")" \
-        bash "$runner" "$fasta_path" "$output_dir" "$PREDICTION_COUNT" >"$log_file" 2>&1
+        bash "$runner" "$fasta_path" "$output_dir" "$PREDICTION_COUNT" >"$log_file" 2>&1 </dev/null
       rc=$?
     else
       python scripts/run_command_with_codecarbon.py \
@@ -323,7 +323,7 @@ PY
         --carbon-dir "${output_dir}/carbon" \
         --label "${domain_id}_${model}_inference" \
         -- \
-        bash "$runner" "$fasta_path" "$output_dir" "$PREDICTION_COUNT" >"$log_file" 2>&1
+        bash "$runner" "$fasta_path" "$output_dir" "$PREDICTION_COUNT" >"$log_file" 2>&1 </dev/null
       rc=$?
     fi
     set -e
@@ -351,7 +351,7 @@ PY
       --runner-metadata "${output_dir}/metadata.json" \
       --run-carbon-metadata "$runner_carbon_json"
   done
-done < <(python - "$OUT_ROOT/manifest_used.csv" "$MAX_LENGTH" <<'PY'
+done 3< <(python - "$OUT_ROOT/manifest_used.csv" "$MAX_LENGTH" <<'PY'
 import csv, sys
 max_length = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else None
 for row in csv.DictReader(open(sys.argv[1])):

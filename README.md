@@ -12,7 +12,7 @@ Local benchmark harness for protein structure prediction. Runs 8 predictors on 4
 
 ## Results
 
-**Current results: 3 replicates (n=3, 2026-08-03), plus `af2_mmseqs2` added to the same three replicates on 2026-10-24.** Every value is **mean ± sample std across the three replicates**, where each replicate value is itself a mean over the 45 targets. This is a different quantity from the across-target std in the score CSVs.
+**Current results: 3 replicates (n=3, 2026-08-03), plus `af2_mmseqs2` added to the same three replicates on 2026-10-24, and AF2's own MSA search re-run in replicates 2 and 3 on 2026-11-04 so that it too is n=3.** Every value is **mean ± sample std across the three replicates**, where each replicate value is itself a mean over the 45 targets. This is a different quantity from the across-target std in the score CSVs.
 
 | Model | Mean lDDT-Cα | Mean TM-score | Mean GDT_TS (%) | Mean Cα-RMSD (Å) | MSA |
 |---|---:|---:|---:|---:|---|
@@ -20,7 +20,7 @@ Local benchmark harness for protein structure prediction. Runs 8 predictors on 4
 | openfold | 0.8753 ± 0.0018 | 0.7698 ± 0.0033 | 71.22 ± 0.33 | 11.695 ± 0.033 | ColabFold/MMseqs2 (shared) |
 | af2_mmseqs2 | 0.8752 ± 0.0014 | 0.7687 ± 0.0022 | 71.23 ± 0.37 | 11.794 ± 0.105 | ColabFold/MMseqs2 (shared), no templates |
 | protenix | 0.8709 ± 0.0008 | 0.7444 ± 0.0006 | 69.45 ± 0.09 | 15.361 ± 0.001 | ColabFold/MMseqs2 (shared) |
-| af2 | 0.8673 ± 0.0034 | 0.7626 ± 0.0026 | 70.15 ± 0.12 | 11.138 ± 0.244 | Official AF2 DBs |
+| af2 | 0.8676 ± 0.0005 | 0.7617 ± 0.0015 | 70.13 ± 0.21 | 11.221 ± 0.156 | Official AF2 DBs |
 | boltz2 | 0.8627 ± 0.0018 | 0.7321 ± 0.0026 | 68.39 ± 0.13 | 17.579 ± 0.151 | ColabFold/MMseqs2 (shared) |
 | esmfold | 0.8101 ± 0.0000 | 0.7042 ± 0.0000 | 64.08 ± 0.00 | 15.397 ± 0.000 | None (language model) |
 | chai1 | 0.7977 ± 0.0009 | 0.6928 ± 0.0025 | 62.12 ± 0.13 | 17.479 ± 0.679 | None (embedding) |
@@ -32,22 +32,22 @@ Cost with the same error bars is in the [Cost (n=3)](#cost-n3) table below. Full
 
 `af2_mmseqs2` is the official DeepMind AlphaFold2 code with the same `params_model_1` weights and the same per-replicate seed as `af2`, but fed the way colabfold, openfold, boltz2 and protenix are: the **shared ColabFold/GPU-MMseqs2 A3M of the same replicate, with no templates**. `af2` instead searches UniRef90/MGnify (jackhmmer) and BFD/UniRef30 (HHblits) and adds pdb70 templates (HHsearch). There is no official AF2 MMseqs2 mode; `scripts/build_af2_mmseqs2_features.py` builds AF2's `features.pkl` from the A3M with AF2's own feature code (rebuilding AF2's original MSAs through the same path reproduces `af2`'s sequence and MSA features exactly, 45/45), and `scripts/run_af2_mmseqs2.sh` runs inference through the normal af2 runner.
 
-- **Replicates:** `results/20261024_combine-9models-gpu_rep{1,2,3}` = the three published 8-model folders (unchanged; their 8 models' scores and costs are identical in the copies) plus `af2_mmseqs2`, built with `scripts/add_af2_mmseqs2_to_combine.py`. 135/135 predictions succeeded.
+- **Replicates:** `results/20261024_combine-9models-gpu_rep1` and `results/20261105_combine-9models-gpu_rep{2,3}` = the three published 8-model folders (their 8 models' scores and costs are identical in the copies) plus `af2_mmseqs2`, built with `scripts/add_af2_mmseqs2_to_combine.py`. 135/135 predictions succeeded.
 - **Cost = that replicate's ColabFold MSA build for the target + AF2 inference**, exactly as for boltz2/openfold/protenix (`fix_boltz2_shared_msa_attribution.py --model af2_mmseqs2`). In the whole-benchmark total the MSA is still counted once.
-- **Accuracy:** af2_mmseqs2, colabfold and openfold are within each other's across-replicate std, so the top three are a tie. Against `af2` the paired per-target difference is +0.0079 ± 0.0359 lDDT-Cα (better on 11 targets, worse on 6, within ±0.01 on 28), and much of the mean comes from one target (T1266, +0.20). Swapping AF2's own MSA + templates for the shallower shared MMseqs2 MSA (median depth 2611 vs 4943 sequences) and no templates does not cost AF2 accuracy on these targets, and takes 8.3 h instead of ~21.6 h per replicate. Per-target detail: `results/replicate_summary_9models/AF2_MMSEQS2.md`.
+- **Accuracy:** af2_mmseqs2, colabfold and openfold are within each other's across-replicate std, so the top three are a tie. Against `af2` the paired per-target difference is +0.0076 ± 0.0407 lDDT-Cα (better on 10 targets, worse on 5, within ±0.01 on 30), and almost all of the mean comes from one target (T1266, +0.25; +0.0021 without it). Swapping AF2's own MSA + templates for the shallower shared MMseqs2 MSA (median depth 2611 vs 4943 sequences) and no templates does not cost AF2 accuracy on these targets, and takes 8.3 h instead of ~21.6 h per replicate. Per-target detail: `results/replicate_summary_9models/AF2_MMSEQS2.md`.
 - af2_mmseqs2 was run on 2026-10-24, after the original replicates, on the same machine (one RTX A5000). Its inference ± is therefore a same-day spread (±0.4 g CO₂), and its CO₂ ± (84 g) comes entirely from the charged ColabFold MSA, which carries the rep1 energy anomaly described below.
 
 ### Replicate design and what the error bars mean (n=3, 2026-08-03)
 
 The full 8-model benchmark was run three times end to end on GPU, to put error bars on cost (runtime / energy / CO₂). It turned out to be necessary for accuracy as well — see below. All **1080/1080 predictions succeeded** (45 targets × 8 models × 3 reps).
 
-- **Replicates:** `results/2026-06-09-combine-8models-gpu` (rep1), `results/20260802_082154_combine-8models-gpu_rep2`, `results/20260803_005751_combine-8models-gpu_rep3`.
+- **Replicates:** `results/2026-06-09-combine-8models-gpu` (rep1), `results/20261105_combine-8models-gpu_rep2`, `results/20261105_combine-8models-gpu_rep3`. The rep2/rep3 folders are the original `results/20260802_082154_combine-8models-gpu_rep2` and `results/20260803_005751_combine-8models-gpu_rep3` (kept for provenance) with af2 replaced by a run that searched its own MSA (`results/20261028_080926_af2_full_search_rep2`, `results/20261102_231035_af2_full_search_rep3`; driver `scripts/run_af2_full_search_reps.sh`). The other seven models are identical in both versions.
 - **Driver:** `scripts/run_two_more_reps.sh` (serial, pinned to one GPU). **Aggregator:** `scripts/06_summarize_across_reps.py` → `results/replicate_summary/`.
 - GDT_TS uses the `external_tmscore_matched` method (2026-07-30 re-scoring); it is **not** comparable with `internal_iterative_ca` values published earlier. lDDT-Cα, TM-score and Cα-RMSD are unaffected by that change.
 
 **Only 2 of 8 models are deterministic.** esmfold and omegafold reproduce exactly (0.000000 spread on all 45 targets). At the per-target level, 152 of the 315 non-af2 (target, model) pairs exceed a 1e-3 lDDT-Cα tolerance — max spread boltz2 0.105, openfold 0.089, chai1 0.082, protenix 0.062, colabfold 0.0055. **chai1 is MSA-free**, so its spread cannot come from MSA rebuild; that isolates genuine sampling nondeterminism in the diffusion-based models. Per-target detail: `results/replicate_summary/reps_accuracy_consistency.csv`.
 
-Per-target variation largely averages out at the benchmark level (all across-rep stds ≤ 0.0034 lDDT-Cα), so the overall ranking is stable — **except at the top**: colabfold leads openfold by 0.0007 lDDT-Cα, smaller than openfold's own across-rep std of 0.0018, and the order flips by metric (openfold leads on GDT_TS, they tie on TM-score to 4 d.p.). **colabfold and openfold are not separable in this benchmark.**
+Per-target variation largely averages out at the benchmark level (all across-rep stds ≤ 0.0018 lDDT-Cα), so the overall ranking is stable — **except at the top**: colabfold leads openfold by 0.0007 lDDT-Cα, smaller than openfold's own across-rep std of 0.0018, and the order flips by metric (openfold leads on GDT_TS, they tie on TM-score to 4 d.p.). **colabfold and openfold are not separable in this benchmark.**
 
 #### Cost (n=3)
 
@@ -55,21 +55,21 @@ Attributed per-model cost — correct for comparing models to each other, but **
 
 | Model | Total runtime (h) | Inference runtime (h) | CO₂ (g) |
 |---|---:|---:|---:|
+| af2 | 21.57 ± 0.05 | 1.76 ± 0.03 | 2066 ± 32 |
 | colabfold | 8.36 ± 0.18 | 1.81 ± 0.04 | 393 ± 112 |
 | af2_mmseqs2 | 8.27 ± 0.17 | 1.72 ± 0.00 | 486 ± 84 |
 | protenix | 7.72 ± 0.19 | 1.17 ± 0.03 | 378 ± 57 |
 | openfold | 7.43 ± 0.17 | 0.88 ± 0.06 | 401 ± 67 |
 | boltz2 | 7.38 ± 0.17 | 0.82 ± 0.01 | 362 ± 58 |
-| af2 | 19.83 (n=1) + 1.75 ± 0.04 † | 1.75 ± 0.04 | 1873 (n=1) + 218 † |
 | chai1 | 1.67 ± 0.30 | 1.67 ± 0.30 | 208 ± 20 |
 | omegafold | 1.42 ± 0.10 | 1.42 ± 0.10 | 210 ± 26 |
 | esmfold | 0.78 ± 0.10 | 0.78 ± 0.10 | 79 ± 7 |
 
-Whole-benchmark cost with the shared MSA counted once (`benchmark_incremental_*`): **16.5 ± 0.27 h** per replicate for the 8 models, **18.2 ± 0.27 h** with af2_mmseqs2 (rep2/rep3; it adds only its 1.72 h of inference). rep1's 37.4 h (39.1 h with af2_mmseqs2) is not comparable, because rep1 built AF2's MSA and rep2/rep3 reused it.
+Whole-benchmark cost with the shared MSA counted once (`benchmark_incremental_*`): **36.7 ± 0.6 h** per replicate for the 8 models, **38.4 ± 0.6 h** with af2_mmseqs2 (it adds only its 1.72 h of inference). More than half of it is AF2's MSA search (19.8 h).
 
 Three caveats on the cost figures:
 
-- † **AF2's MSA is measured once.** rep2/rep3 reuse rep1's `features.pkl` (`AF2_REUSE_FEATURES_ROOT`), which saves ~20 h per replicate. AF2's MSA build (19.83 h, 1873 g CO₂ — the single largest cost item in the benchmark, exceeding a whole replicate's incremental cost) therefore stays **n=1**, and the ± covers only AF2 inference. The MSA stage is deterministic given fixed databases, so this affects the cost error bar, not accuracy.
+- **AF2's MSA search is the single largest cost item:** 19.81 ± 0.02 h, 3,883 ± 52 Wh and 1,844 ± 25 g CO₂ per replicate (n=3); it takes longer than all other models' inference combined. Until 2026-11-04 replicates 2 and 3 reused replicate 1's `features.pkl`, so this was a single measurement; both were re-run with a full search. In all three replicates HHblits on full BFD failed for T1185s1/T1185s2, which used the `full_dbs_query_only_bfd` fallback. Unlike the MMseqs2 A3M, AF2's MSAs are not byte-identical across replicates (HHblits returns a few sequences more or fewer, e.g. 4,249 vs 4,254 for T1112), which is one reason af2's accuracy varies between replicates.
 - **Energy/CO₂ error bars are inflated by rep1.** rep2 and rep3 agree to within ~1% on energy, while rep1 is a systematic outlier in both directions by model group (~30–58% higher for the shared-MSA consumers, 14–20% lower for the MSA-free ones) even where runtime is nearly identical. This looks like a measurement/attribution difference in rep1, not run-to-run variance. Runtime is unaffected; prefer rep2+rep3 for energy until rep1's provenance is checked.
 - Runtime reproducibility is ~2% CV for the MSA-dominated models. The higher CV for the MSA-free models (chai1 18%, esmfold 13%) reflects their small totals, not instability.
 
@@ -81,8 +81,7 @@ As in the runtime table, the shared ColabFold MSA is **charged to every model th
 
 | Model | CPU (kWh) | GPU (kWh) | RAM (kWh) | GPU share (%) | Measured wall time (h) |
 |---|---:|---:|---:|---:|---:|
-| af2 — MSA build (n=1) † | 0.8987 | 1.3230 | 1.9858 | 31.4 | 21.15 |
-| af2 — inference (n=3) | 0.0736 ± 0.0015 | 0.2345 ± 0.0230 | 0.1496 ± 0.0050 | 51.2 | 1.73 ± 0.04 |
+| af2 | 0.9529 ± 0.0183 | 1.4758 ± 0.0869 | 2.0956 ± 0.0395 | 32.6 ± 0.9 | 22.42 ± 0.43 |
 | colabfold | 0.0824 ± 0.0018 | 0.4571 ± 0.2356 | 0.2871 ± 0.0063 | 53.1 ± 11.4 | 8.31 ± 0.18 |
 | af2_mmseqs2 | 0.1254 ± 0.0017 | 0.5268 ± 0.1780 | 0.3705 ± 0.0059 | 50.6 ± 7.9 | 8.22 ± 0.17 |
 | protenix | 0.0893 ± 0.0237 | 0.3952 ± 0.1832 | 0.3109 ± 0.0421 | 48.2 ± 14.6 | 7.67 ± 0.18 |
@@ -92,9 +91,7 @@ As in the runtime table, the shared ColabFold MSA is **charged to every model th
 | omegafold | 0.0422 ± 0.0256 | 0.2981 ± 0.0133 | 0.1016 ± 0.0421 | 68.5 ± 12.3 | 1.40 ± 0.10 |
 | esmfold | 0.0229 ± 0.0124 | 0.0893 ± 0.0182 | 0.0547 ± 0.0204 | 54.4 ± 16.5 | 0.76 ± 0.10 |
 
-Three stages are measured: `inference` (all 9 models), `msa_build` (colabfold's shared MMseqs2 search, charged on to its four consumers), and `msa_features` (AF2's jackhmmer/HHblits stage, present in rep1 only). `reps_device_energy_by_stage.csv` carries an `attributed` flag separating what each model actually ran from what it is charged.
-
-† **af2 is split into two rows because a mean across its replicates would be meaningless.** rep1 built the MSA and rep2/rep3 reused `features.pkl`, so its per-rep totals are 22.92 / 1.71 / 1.71 h. Averaging those gives 8.78 ± 12.24 h — a **std larger than the mean**, and RAM energy is more extreme still (2.1412 / 0.1467 / 0.1467 kWh, CV = 1.42). That is arithmetically correct for a sample whose largest value is ~15× the other two, but it describes a mixture of two different experiments rather than a distribution, so no ± over it is interpretable. Split by stage both halves are well behaved: the MSA build is a single n=1 measurement, and af2 inference reproduces to ±1–3%.
+Three stages are measured: `inference` (all 9 models), `msa_build` (colabfold's shared MMseqs2 search, charged on to its four consumers), and `msa_features` (AF2's jackhmmer/HHblits stage: 20.68 ± 0.40 h and 4.06 ± 0.13 kWh of AF2's 22.42 h and 4.52 kWh). `reps_device_energy_by_stage.csv` carries an `attributed` flag separating what each model actually ran from what it is charged.
 
 **Wall time here is CodeCarbon's own stage timer, independent of the manifest runtime columns**, so the two cross-check each other. With the shared MSA charged on, all five shared-MSA models agree with their manifest totals to within 0.6% (colabfold 8.31 vs 8.36 h; af2_mmseqs2 8.22 vs 8.27; protenix 7.67 vs 7.72; openfold 7.38 vs 7.43; boltz2 7.32 vs 7.38), as do the MSA-free models (chai1 1.65 vs 1.67; omegafold 1.40 vs 1.42; esmfold 0.76 vs 0.78).
 
@@ -221,7 +218,7 @@ Environment YAML files are in `envs/`. See `model-installation/` for per-model s
 
 > **To reproduce the current n=3 results on a new machine, use the kit in [`reproduction/`](reproduction/README.md).** It installs the pinned environments, downloads the databases, runs 3 replicates and prints the same tables, along with a PASS/FAIL comparison against these results. It is written to be driven by a Claude agent ([`reproduction/agent_instruction.md`](reproduction/agent_instruction.md)). The steps below document the original single-run pipeline.
 >
-> The kit can also skip the MSA searches: with `MSA_SOURCE=precomputed` every model runs on the published MSAs (a ~180 MB package, 2.1 GB unpacked, built by `scripts/package_precomputed_msas.py`) instead of the ~4.2 TB databases. Accuracy is reproduced in full and inference cost is measured, while the MSA build runtime, energy and CO₂ reported are the published measurements (ColabFold/MMseqs2 6.55 ± 0.17 h, 574 ± 177 Wh, 273 ± 84 g per replicate; AF2 search 19.8 h, 3,943 Wh, 1,873 g, n=1). The runners take this through environment variables: `COLABFOLD_PRECOMPUTED_A3M` / `COLABFOLD_PRECOMPUTED_COST_DIR` for `runners/run_colabfold.sh`, and `AF2_REUSE_FEATURES_COST_FROM` for AF2 feature reuse.
+> The kit can also skip the MSA searches: with `MSA_SOURCE=precomputed` every model runs on the published MSAs (a ~480 MB package, 6.2 GB unpacked, built by `scripts/package_precomputed_msas.py`) instead of the ~4.2 TB databases. Accuracy is reproduced in full and inference cost is measured, while the MSA build runtime, energy and CO₂ reported are the published measurements (ColabFold/MMseqs2 6.55 ± 0.17 h, 574 ± 177 Wh, 273 ± 84 g per replicate; AF2 search 19.81 ± 0.02 h, 3,883 ± 52 Wh, 1,844 ± 25 g per replicate). The runners take this through environment variables: `COLABFOLD_PRECOMPUTED_A3M` / `COLABFOLD_PRECOMPUTED_COST_DIR` for `runners/run_colabfold.sh`, and `AF2_REUSE_FEATURES_COST_FROM` for AF2 feature reuse.
 
 ### Prerequisites
 

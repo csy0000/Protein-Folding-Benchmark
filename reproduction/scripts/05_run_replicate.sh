@@ -10,12 +10,12 @@
 #   results/repro_<rep>_msa-free/    chai1, esmfold, omegafold
 #   results/repro_<rep>_colabfold/   colabfold (builds the MMseqs2 MSA), then boltz2,
 #                                     openfold, protenix (reuse that MSA)
-#   results/repro_<rep>_af2/         af2 (rep1: full jackhmmer/HHblits search;
-#                                     later reps: reuse rep1's features.pkl)
+#   results/repro_<rep>_af2/         af2 (full jackhmmer/HHblits search, ~20 h, in every
+#                                     replicate, as the reference did)
 #
 # MSA_SOURCE=precomputed (config.env) skips both MSA searches: colabfold is fed the
-# published A3M and af2 the published features.pkl, and each is charged the published
-# MSA build runtime/energy/CO2 (AF2: first replicate only, as in the reference).
+# published A3M and af2 the published features.pkl of the same replicate, and each is
+# charged that replicate's published MSA build runtime/energy/CO2.
 #   results/repro_<rep>_combine/     the deliverable: predictions, references, scores
 #
 # Re-running the same rep RESUMES: predictions that already have rank_001.pdb are kept,
@@ -23,7 +23,8 @@
 #
 # Options (environment variables):
 #   TARGETS_CSV=<csv>   target manifest (default: the pinned 45 targets)
-#   AF2_REUSE_ACROSS_REPS=0   force a full AF2 database search in every rep (+~20 h/rep;
+#   AF2_REUSE_ACROSS_REPS=1   reuse rep1's AF2 features in later reps (saves ~20 h/rep, but
+#                             AF2's MSA cost is then measured once, unlike the reference;
 #                             MSA_SOURCE=build only)
 #   SKIP_GPU_IDLE_CHECK=1     do not wait for idle GPUs (not recommended: skews timing)
 set -uo pipefail   # not -e: one failed prediction must not abort the replicate
@@ -35,7 +36,7 @@ conda activate folding-benchmark || die "cannot activate folding-benchmark env"
 
 TARGETS_CSV="${TARGETS_CSV:-${REPRO_DIR}/reference/casp15_casp16_targets_45.csv}"
 [[ "$MSA_SOURCE" == "precomputed" ]] && require_precomputed_msas
-AF2_REUSE_ACROSS_REPS="${AF2_REUSE_ACROSS_REPS:-1}"
+AF2_REUSE_ACROSS_REPS="${AF2_REUSE_ACROSS_REPS:-0}"
 REFERENCE_PDB_DIR="${REPRO_DIR}/reference/references"
 
 run_replicate() {
@@ -67,15 +68,11 @@ run_replicate() {
 
   local reuse_root="" reuse_cost_root=""
   if [[ "$MSA_SOURCE" == "precomputed" ]]; then
-    # The published AF2 search ran once (rep1) and later replicates reused it for free.
-    # Mirror that: the first replicate (and the smoke test) is charged its published cost.
-    reuse_root="${PRECOMPUTED_MSA_DIR}/af2/predictions"
-    if [[ "$rep" == "rep1" || "$rep" == "smoke" ]]; then
-      reuse_cost_root="$reuse_root"
-      log "${rep}: af2 group (precomputed AF2 features, charged the published search cost) -> ${af2_dir}" | tee -a "$rep_log"
-    else
-      log "${rep}: af2 group (precomputed AF2 features, reused like the reference's later replicates) -> ${af2_dir}" | tee -a "$rep_log"
-    fi
+    # The published AF2 search ran in every replicate: load this replicate's features and
+    # charge its published search cost.
+    reuse_root="$(precomputed_af2_root "$rep")"
+    reuse_cost_root="$reuse_root"
+    log "${rep}: af2 group (precomputed AF2 features from ${reuse_root#"${PRECOMPUTED_MSA_DIR}"/}, charged its published search cost) -> ${af2_dir}" | tee -a "$rep_log"
   elif [[ "$rep" != "rep1" && "$AF2_REUSE_ACROSS_REPS" == "1" ]]; then
     reuse_root="${REPO_ROOT}/results/repro_rep1_af2/predictions"
     [[ -d "$reuse_root" ]] || { log "ERROR: ${reuse_root} missing. Run rep1 first, or set AF2_REUSE_ACROSS_REPS=0." | tee -a "$rep_log"; return 1; }

@@ -22,7 +22,7 @@ Read `reproduction/README.md` once for context before starting.
    - the MSA source (step 0): the person chooses, never you;
    - starting the 4.2 TB database download (step 2B, `MSA_SOURCE=build` only);
    - starting the replicates (step 5: ~31 h of exclusive machine time with precomputed
-     MSAs, ~70 h when building them);
+     MSAs, ~111 h when building them);
    - using `sudo`, installing system packages, or touching the NVIDIA driver;
    - deleting anything outside `reproduction_output/` and `results/repro_*`.
 2. **One GPU job at a time.** Never run two replicates, or a replicate and the smoke test,
@@ -49,22 +49,22 @@ keep the numbers):
 > models need) come from?*
 >
 > ***A. Reuse the published MSAs (recommended unless you want to measure the MSA cost
-> yourself).*** *We download a ~180 MB package (2.1 GB unpacked) with the exact MSAs the
+> yourself).*** *We download a ~480 MB package (6.2 GB unpacked) with the exact MSAs the
 > published run used, plus the 5.3 GB AlphaFold2 weights. No sequence databases, no MSA
 > search. The MSA cost in the results is the published measurement, not this machine's:*
 >
 > | *MSA* | *Runtime* | *Energy* | *CO₂* |
 > |---|---:|---:|---:|
 > | *ColabFold/MMseqs2 (per replicate)* | *6.55 ± 0.17 h* | *574 ± 177 Wh* | *273 ± 84 g* |
-> | *Official AlphaFold2 search (once)* | *19.8 h* | *3,943 Wh* | *1,873 g* |
+> | *Official AlphaFold2 search (per replicate)* | *19.81 ± 0.02 h* | *3,883 ± 52 Wh* | *1,844 ± 25 g* |
 >
 > *Accuracy is fully reproduced, and inference runtime, energy and CO₂ are measured on
 > this machine. Setup takes about an hour and the three replicates about 31 h.*
 >
 > ***B. Build the MSAs from the sequence databases, like the reference run.*** *We download
 > ~4.2 TB of databases (1–3 days, needs ≥ 4.5 TB free disk and ≥ 128 GB RAM), and the
-> replicates take about 70 h because they include the ~20 h AlphaFold2 search and a ~6.5 h
-> MMseqs2 search per replicate. The MSA cost is then measured on this machine too.*
+> replicates take about 111 h (~37 h each) because each includes the ~20 h AlphaFold2
+> search and a ~6.5 h MMseqs2 search. The MSA cost is then measured on this machine too.*
 >
 > *Which do you prefer?"*
 
@@ -153,7 +153,8 @@ This downloads the package (177 MB, hosted on Google Drive; the shipped
 the package's `SHA256SUMS`, and then downloads the AlphaFold2 weights into
 `${AF2_DATA_DIR}/params`. It needs `wget` and `aria2c`.
 
-**Success:** `Precomputed MSAs verified: 45 MMseqs2 A3Ms, 45 AF2 feature sets` and a
+**Success:** `Precomputed MSAs verified: 45 MMseqs2 A3Ms, 135 AF2 feature sets` (45 with the
+older v1 package) and a
 `params_model_1.npz` under `${AF2_DATA_DIR}/params`.
 
 If the download fails or yields an HTML page instead of a gzip archive, fetch the package by
@@ -237,7 +238,7 @@ Report the smoke result and the per-model runtimes to the person
 (`results/repro_smoke_combine/metadata/prediction_manifest.csv`, column
 `total_runtime_sec`). They give a first idea of how this machine compares with the reference.
 
-## Step 5: The three replicates (needs the person's OK; ~70 h)
+## Step 5: The three replicates (needs the person's OK; ~31 h precomputed, ~111 h build)
 
 Tell the person (numbers for hardware like the reference, 1 × RTX A5000):
 
@@ -245,9 +246,9 @@ Tell the person (numbers for hardware like the reference, 1 × RTX A5000):
   targets × 8 models. With the precomputed MSAs, each replicate takes about 10–11 h, about
   31 h in total. Nothing else should run on this machine meanwhile. OK to start?"*
 - `MSA_SOURCE=build`: *"The smoke test passed. The full benchmark is 3 replicates × 45
-  targets × 8 models. Expect about 37 h for replicate 1 (it includes AF2's database search)
-  and about 17 h each for replicates 2 and 3, roughly 3 days in total. Nothing else should
-  run on this machine meanwhile. OK to start?"*
+  targets × 8 models. Expect about 37 h per replicate (each includes AF2's ~20 h database
+  search), roughly 4.5 days in total. Nothing else should run on this machine meanwhile.
+  OK to start?"*
 
 After they say yes:
 
@@ -408,12 +409,12 @@ Ask the person before starting. It is ~5 h of GPU time, and nothing else may run
 - The **paired** per-target difference `af2_mmseqs2 − af2` (mean, std, and how many targets
   improve or worsen), because the two share everything except the MSA.
 - Cost: MSA build time/energy for MMseqs2 (≈ 6.5 h / 45 targets in the reference) vs
-  jackhmmer/HHblits (≈ 19.8 h, n=1). This is the cost side of the same comparison. (With
+  jackhmmer/HHblits (≈ 19.8 h per replicate). This is the cost side of the same comparison. (With
   precomputed MSAs these are the published values.)
 - One sentence that answers the question: *how much accuracy does AF2 lose or gain with the
   ~3× cheaper GPU-MMseqs2 MSA?*
 - The `af2_mmseqs2` verdict in `COMPARISON.md`. Reference: 0.8752 ± 0.0014 lDDT-Cα; paired
-  difference to `af2` +0.0079 ± 0.0359 (much of it from T1266); total 8.27 ± 0.17 h per
+  difference to `af2` +0.0076 ± 0.0407 (almost all of it from T1266); total 8.27 ± 0.17 h per
   replicate (6.55 h MSA + 1.72 h inference).
 
 ## Final report to the person
@@ -434,9 +435,10 @@ Write it in plain language, at most one screen:
 - **openfold, boltz2 and protenix total runtimes are almost equal to colabfold's.** They are
   charged the shared MSA that colabfold built. This is intended ("attributed cost"). Never
   sum per-model totals; the whole-benchmark table counts the MSA once.
-- **AF2 costs ~20 h in replicate 1 and ~1.7 h in replicates 2–3.** Replicates 2–3 reuse rep1's
-  MSA features by design. Its MSA cost is n=1. With precomputed MSAs, replicate 1 shows the
-  same ~20 h although it actually ran for ~1.7 h: it is charged the published search.
+- **With precomputed MSAs, AF2 shows ~21.5 h per replicate although it ran for ~1.7 h.** Each
+  replicate is charged that replicate's published ~20 h search (`msa_cost_source` in its
+  `metadata.json`). With the older v1 package, which has only replicate 1's search, every
+  replicate loads and is charged that one.
 - **With precomputed MSAs, colabfold's metadata says `msa_reused: false`.** It is accounted
   as the MSA builder (charged the published build cost), so the shared MSA is still counted
   once in the whole-benchmark totals. `msa_precomputed: true` and `msa_cost_source` in its

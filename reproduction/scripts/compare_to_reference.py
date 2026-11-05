@@ -191,32 +191,29 @@ def cost_lines(summary_dir: Path, full: bool) -> list[str]:
     your_tot = [float(r["benchmark_incremental_runtime_sec"]) / 3600 for r in your_rows]
     lines += ["", f"Whole-benchmark incremental runtime per replicate, {n_models} models (h): reference "
               + ", ".join(f"{v:.2f}" for v in ref_tot) + "; yours " + ", ".join(f"{v:.2f}" for v in your_tot)
-              + ". Replicate 1 includes AF2's ~20 h database search; later replicates reuse it."]
+              + ". Every replicate includes AF2's ~20 h database search."]
     return lines + [""]
 
 
 def precomputed_msa_lines(run_dirs: list[Path], package: Path) -> tuple[list[str], int]:
     """With precomputed MSAs, every MSA build cost must be the published one, per target.
 
-    colabfold carries its replicate's MMseqs2 build (rep1's for replicates the package does
-    not have); af2 carries rep1's search in the first replicate only and nothing later,
-    as in the reference. Anything else means the cost plumbing broke.
+    colabfold carries its replicate's MMseqs2 build and af2 its replicate's AF2 search
+    (rep1's for replicates the package does not have; package v1 has AF2 for rep1 only).
+    Anything else means the cost plumbing broke.
     """
     published: dict[tuple[str, str, str], dict[str, str]] = {
         (r["msa"], r["rep"], r["target_id"]): r for r in read_csv(package / "msa_cost_per_target.csv")}
-    package_reps = {rep for _, rep, _ in published}
+    package_reps = {msa: {rep for m, rep, _ in published if m == msa} for msa in ("mmseqs2", "af2")}
     bad, checked = [], 0
     for i, run_dir in enumerate(run_dirs):
         label = f"rep{i + 1}"
-        cost_rep = label if label in package_reps else "rep1"
         for row in read_csv(run_dir / "metadata" / "prediction_manifest.csv"):
             model, target = row["model"], row["domain_id"]
-            if model == "colabfold":
-                want = published.get(("mmseqs2", cost_rep, target))
-            elif model == "af2":
-                want = published.get(("af2", "rep1", target)) if i == 0 else {"runtime_sec": "0", "co2_g": "0"}
-            else:
+            msa = {"colabfold": "mmseqs2", "af2": "af2"}.get(model)
+            if msa is None:
                 continue
+            want = published.get((msa, label if label in package_reps[msa] else "rep1", target))
             if want is None:
                 bad.append(f"- {label} {model} {target}: not in the precomputed package")
                 continue
