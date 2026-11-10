@@ -184,17 +184,19 @@ Protein-Folding-Benchmark/
 
 ## Models
 
-| Method | Publication | DOI | GitHub | MSA in this benchmark |
-|---|---|---|---|---|
-| ESMFold | Lin et al., 2023, *Science* | [`10.1126/science.ade2574`](https://doi.org/10.1126/science.ade2574) | [`facebookresearch/esm`](https://github.com/facebookresearch/esm) | None — single-sequence language model |
-| OmegaFold | Wu et al., 2022, bioRxiv | [`10.1101/2022.07.21.500999`](https://doi.org/10.1101/2022.07.21.500999) | [`HeliXonProtein/OmegaFold`](https://github.com/HeliXonProtein/OmegaFold) | None — single-sequence model |
-| Boltz-2 | Passaro et al., 2025, bioRxiv | [`10.1101/2025.06.14.659707`](https://doi.org/10.1101/2025.06.14.659707) | [`jwohlwend/boltz`](https://github.com/jwohlwend/boltz) | None — explicit no-MSA mode |
-| Chai-1 | Boitreaud et al., 2024, bioRxiv | [`10.1101/2024.10.10.615955`](https://doi.org/10.1101/2024.10.10.615955) | [`chaidiscovery/chai-lab`](https://github.com/chaidiscovery/chai-lab) | None — native embedding without MSA |
-| ColabFold | Mirdita et al., 2022, *Nat. Methods* | [`10.1038/s41592-022-01488-1`](https://doi.org/10.1038/s41592-022-01488-1) | [`sokrypton/ColabFold`](https://github.com/sokrypton/ColabFold) | Yes — local ColabFold/MMseqs2 (`mmseqs2_uniref_env`) |
-| OpenFold | Ahdritz et al., 2024, *Nat. Methods* | [`10.1038/s41592-024-02272-z`](https://doi.org/10.1038/s41592-024-02272-z) | [`aqlaboratory/openfold`](https://github.com/aqlaboratory/openfold) | Yes — shared ColabFold/MMseqs2 A3M from colabfold run. **Note:** this benchmark uses AlphaFold2 `params_model_1.npz` weights through the OpenFold inference engine (not OpenFold's own retrained weights). |
-| Protenix | Zhang et al., 2026, bioRxiv | [`10.64898/2026.02.05.703733`](https://doi.org/10.64898/2026.02.05.703733) | [`bytedance/Protenix`](https://github.com/bytedance/Protenix) | Yes — shared ColabFold/MMseqs2 A3M converted to paired/unpaired Protenix format |
-| AlphaFold2 (af2) | Jumper et al., 2021, *Nature* | [`10.1038/s41586-021-03819-2`](https://doi.org/10.1038/s41586-021-03819-2) | [`google-deepmind/alphafold`](https://github.com/google-deepmind/alphafold) | Yes — official AlphaFold2 full database search + JAX inference, split into separate MSA-feature and inference CodeCarbon stages |
-| AlphaFold2 (af2_mmseqs2) | Jumper et al., 2021, *Nature* | [`10.1038/s41586-021-03819-2`](https://doi.org/10.1038/s41586-021-03819-2) | [`google-deepmind/alphafold`](https://github.com/google-deepmind/alphafold) | Yes — official AlphaFold2 code and `params_model_1` on the shared ColabFold/MMseqs2 A3M, no templates |
+| Method | Publication | DOI | GitHub | Parameters | MSA in this benchmark |
+|---|---|---|---|---:|---|
+| ESMFold | Lin et al., 2023, *Science* | [`10.1126/science.ade2574`](https://doi.org/10.1126/science.ade2574) | [`facebookresearch/esm`](https://github.com/facebookresearch/esm) | 3.53 B (2.84 B ESM-2 + 693 M folding) | None — single-sequence language model |
+| OmegaFold | Wu et al., 2022, bioRxiv | [`10.1101/2022.07.21.500999`](https://doi.org/10.1101/2022.07.21.500999) | [`HeliXonProtein/OmegaFold`](https://github.com/HeliXonProtein/OmegaFold) | 795 M (671 M OmegaPLM + 124 M folding) | None — single-sequence model |
+| Boltz-2 | Passaro et al., 2025, bioRxiv | [`10.1101/2025.06.14.659707`](https://doi.org/10.1101/2025.06.14.659707) | [`jwohlwend/boltz`](https://github.com/jwohlwend/boltz) | 521 M | None — explicit no-MSA mode |
+| Chai-1 | Boitreaud et al., 2024, bioRxiv | [`10.1101/2024.10.10.615955`](https://doi.org/10.1101/2024.10.10.615955) | [`chaidiscovery/chai-lab`](https://github.com/chaidiscovery/chai-lab) | 3.15 B (2.84 B ESM-2 + 316 M) | None — native embedding without MSA |
+| ColabFold | Mirdita et al., 2022, *Nat. Methods* | [`10.1038/s41592-022-01488-1`](https://doi.org/10.1038/s41592-022-01488-1) | [`sokrypton/ColabFold`](https://github.com/sokrypton/ColabFold) | 93.2 M | Yes — local ColabFold/MMseqs2 (`mmseqs2_uniref_env`) |
+| OpenFold | Ahdritz et al., 2024, *Nat. Methods* | [`10.1038/s41592-024-02272-z`](https://doi.org/10.1038/s41592-024-02272-z) | [`aqlaboratory/openfold`](https://github.com/aqlaboratory/openfold) | 93.2 M (AF2 weights) | Yes — shared ColabFold/MMseqs2 A3M from colabfold run. **Note:** this benchmark uses AlphaFold2 `params_model_1.npz` weights through the OpenFold inference engine (not OpenFold's own retrained weights). |
+| Protenix | Zhang et al., 2026, bioRxiv | [`10.64898/2026.02.05.703733`](https://doi.org/10.64898/2026.02.05.703733) | [`bytedance/Protenix`](https://github.com/bytedance/Protenix) | 368 M | Yes — shared ColabFold/MMseqs2 A3M converted to paired/unpaired Protenix format |
+| AlphaFold2 (af2) | Jumper et al., 2021, *Nature* | [`10.1038/s41586-021-03819-2`](https://doi.org/10.1038/s41586-021-03819-2) | [`google-deepmind/alphafold`](https://github.com/google-deepmind/alphafold) | 93.2 M | Yes — official AlphaFold2 full database search + JAX inference, split into separate MSA-feature and inference CodeCarbon stages |
+| AlphaFold2 (af2_mmseqs2) | Jumper et al., 2021, *Nature* | [`10.1038/s41586-021-03819-2`](https://doi.org/10.1038/s41586-021-03819-2) | [`google-deepmind/alphafold`](https://github.com/google-deepmind/alphafold) | 93.2 M | Yes — official AlphaFold2 code and `params_model_1` on the shared ColabFold/MMseqs2 A3M, no templates |
+
+Parameters are counted from the local weights (summed `tensor.numel()` / `.npz` array sizes) and include every weight loaded at inference, protein language models included: ESMFold and Chai-1 load the ESM-2 3B language model (`esm2_t36_3B_UR50D`, 2.84 B) as a separate checkpoint, and OmegaFold's checkpoint contains its own OmegaPLM. The language models replace the MSA as the source of evolutionary information.
 
 ## Environments
 
