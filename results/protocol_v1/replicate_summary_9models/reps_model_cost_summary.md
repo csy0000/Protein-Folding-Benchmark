@@ -6,13 +6,13 @@ Replicates (n=1): rep1
 
 All mean ± std below are **across replicates**, not across targets.
 
-**Only GPU energy is measured in every replicate.** GPU energy comes from NVML. CodeCarbon 3.2.7 rows (colabfold and the shared MSA build) cover the benchmark GPU only; 2.2.2 rows (other models in reps 2-4, af2 everywhere) sum all three GPUs, including the idle draw of the two unused cards (~15 W in rep4, ~39 W in Oct 2026), i.e. an extra 0.015-0.04 kWh per hour of stage time. Through rep4 the Intel RAPL counters were root-only, so CodeCarbon *estimated* CPU energy (v2.2.2: constant 42.5 W; v3.2.7: 165 W x (0.1 + 0.9 x load^3), floor 16.5 W). RAM is always CodeCarbon's fixed 70 W estimate (measured DRAM draw on this machine is ~12 W). CPU, RAM, total energy and total CO2 are therefore model-based estimates and depend on the CodeCarbon version; use the GPU columns for cross-model comparison. The shared MSA build, which is CPU-bound, is reported separately from RAPL-measured MSA-only replicates where available.
+**Protocol v1: CodeCarbon 3.2.3 in every environment, `tracking_mode=process`, `country_iso_code=KOR`, Intel RAPL readable.** CPU energy is the RAPL package counter (measured; whole package, RAPL cannot be split by process). GPU energy is NVML for the benchmark GPU only. RAM energy is CodeCarbon's estimate from the resident memory of the tracked process tree. CO2 columns use Korea's grid as recorded by CodeCarbon; the GPU-only CO2 column uses the world average (475 g/kWh). Known issue: 7 AF2-environment stages in rep1 carry one RAPL counter range (0.0729 kWh) too much CPU energy; values here are CodeCarbon's raw readout.
 
 ## Per-model cost
 
 Per-model cost is *attributed* cost: correct for comparing models to each other, but **not additive across models**, because the shared ColabFold/MMseqs2 MSA is built once and re-charged to every model that reuses it. For a whole-benchmark figure use `benchmark_incremental_*` in the next section.
 
-| model | n_reps | msa_role | total runtime (h) | inference runtime (h) | energy (kWh, CPU/RAM estimated) | CO2 (g, CPU/RAM estimated) | runtime CV |
+| model | n_reps | msa_role | total runtime (h) | inference runtime (h) | energy (kWh) | CO2 (g, KOR) | runtime CV |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | af2 | 1 | builder | 22.13 | 1.74 | 3.3091 | 1424.8 |  |
 | af2_mmseqs2 | 1 | reuser | 12.14 | 1.75 | 1.4994 | 645.6 |  |
@@ -34,7 +34,7 @@ Per-model cost is *attributed* cost: correct for comparing models to each other,
 
 From the per-(target, model, stage) CodeCarbon CSVs -- the only device-resolved measurement in the pipeline, since the prediction manifest records no device. This splits **energy, not wall time**: a stage occupies wall-clock while both CPU and GPU are partly busy, so there is no meaningful per-device wall time.
 
-| model | n_reps | GPU (kWh, measured) | GPU CO2 (g, measured) | CPU (kWh, estimated) | RAM (kWh, estimated) | CodeCarbon total (kWh) | GPU share (%) | stage wall time (h) |
+| model | n_reps | GPU (kWh, NVML) | GPU CO2 (g, world 475) | CPU (kWh, RAPL) | RAM (kWh, process estimate) | CodeCarbon total (kWh) | GPU share (%) | stage wall time (h) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | af2 | 1 | 0.5581 | 265.1 | 2.3356 | 0.4154 | 3.3091 | 16.9 | 22.09 |
 | af2_mmseqs2 | 1 | 0.4359 | 207.1 | 0.6932 | 0.3704 | 1.4994 | 29.1 | 12.09 |

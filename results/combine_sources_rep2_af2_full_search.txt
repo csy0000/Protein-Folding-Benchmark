@@ -1,5 +1,0 @@
-msa_free_dir=results/20260802_082154_casp15_casp16_unique_lt1000_all_default_msa-free_rep2
-colabfold_dir=results/20260802_082154_casp15_casp16_unique_lt1000_all_default_colabfold_rep2
-af2_dir=results/20261028_080926_af2_full_search_rep2
-combine_dir=results/20261105_combine-8models-gpu_rep2
-combine9_dir=results/20261105_combine-9models-gpu_rep2

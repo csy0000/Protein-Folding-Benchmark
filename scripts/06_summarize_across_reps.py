@@ -172,6 +172,30 @@ MEASUREMENT_NOTE = (
     "MSA-only replicates where available."
 )
 
+# Protocol v1 (protocol/PROTOCOL.md): CodeCarbon 3.2.3 everywhere, tracking_mode=process,
+# country KOR, RAPL readable. Selected with --protocol-v1.
+PROTOCOL_V1 = False
+MEASUREMENT_NOTE_V1 = (
+    "**Protocol v1: CodeCarbon 3.2.3 in every environment, `tracking_mode=process`, "
+    "`country_iso_code=KOR`, Intel RAPL readable.** CPU energy is the RAPL package counter "
+    "(measured; whole package, RAPL cannot be split by process). GPU energy is NVML for the "
+    "benchmark GPU only. RAM energy is CodeCarbon's estimate from the resident memory of the "
+    "tracked process tree. CO2 columns use Korea's grid as recorded by CodeCarbon; the "
+    "GPU-only CO2 column uses the world average (475 g/kWh). Known issue: 7 AF2-environment "
+    "stages in rep1 carry one RAPL counter range (0.0729 kWh) too much CPU energy; values "
+    "here are CodeCarbon's raw readout."
+)
+LABELS = {
+    "energy": "energy (kWh, CPU/RAM estimated)", "co2": "CO2 (g, CPU/RAM estimated)",
+    "gpu": "GPU (kWh, measured)", "gpu_co2": "GPU CO2 (g, measured)",
+    "cpu": "CPU (kWh, estimated)", "ram": "RAM (kWh, estimated)",
+}
+LABELS_V1 = {
+    "energy": "energy (kWh)", "co2": "CO2 (g, KOR)",
+    "gpu": "GPU (kWh, NVML)", "gpu_co2": "GPU CO2 (g, world 475)",
+    "cpu": "CPU (kWh, RAPL)", "ram": "RAM (kWh, process estimate)",
+}
+
 
 def shared_msa_consumers(run_dir: Path) -> dict[str, set[str]]:
     """target_id -> models fed a pre-built ColabFold A3M they did not build themselves.
@@ -602,6 +626,7 @@ def write_markdown(summary: pd.DataFrame, totals: pd.DataFrame, acc: pd.DataFram
             return f"{mean / scale:.{places}f}"
         return f"{mean / scale:.{places}f} ± {std / scale:.{places}f}"
 
+    L = LABELS_V1 if PROTOCOL_V1 else LABELS
     lines = [
         "# Cross-replicate cost summary",
         "",
@@ -614,7 +639,7 @@ def write_markdown(summary: pd.DataFrame, totals: pd.DataFrame, acc: pd.DataFram
         "",
         "All mean ± std below are **across replicates**, not across targets.",
         "",
-        MEASUREMENT_NOTE,
+        MEASUREMENT_NOTE_V1 if PROTOCOL_V1 else MEASUREMENT_NOTE,
         "",
         "## Per-model cost",
         "",
@@ -625,7 +650,7 @@ def write_markdown(summary: pd.DataFrame, totals: pd.DataFrame, acc: pd.DataFram
         "",
     ]
     headers = ["model", "n_reps", "msa_role", "total runtime (h)", "inference runtime (h)",
-               "energy (kWh, CPU/RAM estimated)", "CO2 (g, CPU/RAM estimated)", "runtime CV"]
+               L["energy"], L["co2"], "runtime CV"]
     lines += ["| " + " | ".join(headers) + " |",
               "| " + " | ".join(["---"] * len(headers)) + " |"]
     incomparable = []
@@ -684,8 +709,8 @@ def write_markdown(summary: pd.DataFrame, totals: pd.DataFrame, acc: pd.DataFram
             "and GPU are partly busy, so there is no meaningful per-device wall time.",
             "",
         ]
-        d_headers = ["model", "n_reps", "GPU (kWh, measured)", "GPU CO2 (g, measured)",
-                     "CPU (kWh, estimated)", "RAM (kWh, estimated)",
+        d_headers = ["model", "n_reps", L["gpu"], L["gpu_co2"],
+                     L["cpu"], L["ram"],
                      "CodeCarbon total (kWh)", "GPU share (%)", "stage wall time (h)"]
         lines += ["| " + " | ".join(d_headers) + " |",
                   "| " + " | ".join(["---"] * len(d_headers)) + " |"]
@@ -811,9 +836,13 @@ def main() -> None:
                         help="CSV from scripts/log_gpu_power.sh covering the MSA-only runs.")
     parser.add_argument("--benchmark-gpu", type=int, default=1,
                         help="nvidia-smi index of the GPU the benchmark ran on (default 1).")
+    parser.add_argument("--protocol-v1", action="store_true",
+                        help="label tables for protocol v1 (CodeCarbon 3.2.3, process mode, KOR, RAPL)")
     parser.add_argument("--strict", action="store_true",
                         help="Exit 1 if any violation, drift ERROR, or dropped pair is found.")
     args = parser.parse_args()
+    global PROTOCOL_V1
+    PROTOCOL_V1 = args.protocol_v1
 
     run_dirs = [resolve(d) for d in args.run_dirs]
     for run_dir in run_dirs:
