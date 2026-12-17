@@ -34,7 +34,13 @@ if [[ -n "${AF2_RANDOM_SEED:-}" ]]; then
   AF2_EXTRA_ARGS+=(--random-seed "${AF2_RANDOM_SEED}")
 fi
 
-python scripts/run_af2_split_pipeline.py \
+# AF2_EXTERNAL_TRACKER=1 (protocol v1 from round 2): run the CodeCarbon tracker in a separate
+# wrapper process instead of inside AF2, where CodeCarbon 3.2.3's RAPL reader can add whole
+# counter ranges; see scripts/run_af2_tracked.py.
+AF2_ENTRY="scripts/run_af2_split_pipeline.py"
+[[ "${AF2_EXTERNAL_TRACKER:-0}" == "1" ]] && AF2_ENTRY="scripts/run_af2_tracked.py"
+
+python "$AF2_ENTRY" \
   --fasta "$INPUT_FASTA" \
   --output-dir "$OUTPUT_DIR" \
   --top-k "$TOP_K" \
