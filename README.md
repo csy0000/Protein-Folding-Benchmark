@@ -48,11 +48,11 @@ Each round runs, serially on GPU 1 with the other GPUs idle, four steps; every s
 | Step | Wall time (h) | CPU (kWh) | GPU (kWh) | RAM (kWh) | Energy (kWh) | CO₂ KOR (g) | CO₂ world (g) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 1. MMseqs2 MSA (45 targets) | 10.40 | 0.505 | 0.256 | 0.326 | 1.087 | 468 | 516 |
-| 2. AF2 MSA build (45 targets) | 20.47 | 1.856 | 0.378 | 0.371 | 2.605 | 1122 | 1237 |
-| 3. Inference (9 models × 45 targets) | 11.43 | 1.184 | 1.331 | 0.165 | 2.681 | 1155 | 1274 |
-| **Round total** | **42.3** | | | | **6.373** | **2744** | **3027** |
+| 2. AF2 MSA build (45 targets) | 20.47 | 1.711 | 0.378 | 0.371 | 2.459 | 1059 | 1168 |
+| 3. Inference (9 models × 45 targets) | 11.43 | 0.748 | 1.331 | 0.165 | 2.245 | 967 | 1066 |
+| **Round total** | **42.3** | | | | **5.791** | **2493** | **2751** |
 
-Wall time for steps 1–2 is the step's own clock (including per-target overhead; failed T1185 attempts excluded); for step 3 it is the sum of the per-model inference runtimes in the prediction manifest. Per-model and per-target rows: `results/protocol_v1/rep1/summary/`.
+Wall time for steps 1–2 is the step's own clock (including per-target overhead; failed T1185 attempts excluded); for step 3 it is the sum of the per-model inference runtimes in the prediction manifest. Per-model and per-target rows: `results/protocol_v1/rep1/summary/`. All energy and CO₂ figures in this README are after the [RAPL glitch correction](#known-issue-rapl-counter-glitch-in-the-af2-environment) (8 AF2 stages, 0.5825 kWh removed in total).
 
 #### Cost (n=1)
 
@@ -60,8 +60,8 @@ Attributed per-model cost: correct for comparing models to each other, but **not
 
 | Model | Total runtime (h) | Inference runtime (h) | Energy (kWh) | CO₂ KOR (g) | CO₂ world (g) |
 |---|---:|---:|---:|---:|---:|
-| af2 | 22.13 | 1.74 | 3.309 | 1425 | 1572 |
-| af2_mmseqs2 | 12.14 | 1.75 | 1.499 | 646 | 712 |
+| af2 | 22.13 | 1.74 | 2.799 | 1205 | 1330 |
+| af2_mmseqs2 | 12.14 | 1.75 | 1.427 | 614 | 678 |
 | colabfold | 12.10 | 1.71 | 1.350 | 581 | 641 |
 | protenix | 11.48 | 1.09 | 1.221 | 526 | 580 |
 | openfold | 11.22 | 0.82 | 1.301 | 560 | 618 |
@@ -70,9 +70,9 @@ Attributed per-model cost: correct for comparing models to each other, but **not
 | omegafold | 1.35 | 1.35 | 0.357 | 154 | 170 |
 | esmfold | 0.73 | 0.73 | 0.126 | 54 | 60 |
 
-Whole-benchmark cost with each MSA counted once (`benchmark_incremental_*`): **42.2 h, 6.37 kWh, 2,744 g CO₂ (KOR) / 3,027 g (world)** per round. Almost half of the runtime is AF2's own MSA search (20.5 h), a quarter the shared MMseqs2 search (10.4 h).
+Whole-benchmark cost with each MSA counted once (`benchmark_incremental_*`): **42.2 h, 5.79 kWh, 2,493 g CO₂ (KOR) / 2,751 g (world)** per round. Almost half of the runtime is AF2's own MSA search (20.5 h), a quarter the shared MMseqs2 search (10.4 h).
 
-af2's figures include the 7 glitched stages described under [Known issue](#known-issue-rapl-counter-glitch-in-the-af2-environment); without them af2's energy would be ~2.87 kWh and af2_mmseqs2's ~1.43 kWh.
+Without the RAPL glitch correction, af2 would read 3.309 kWh / 1,425 g and af2_mmseqs2 1.499 kWh / 646 g.
 
 #### How energy is measured
 
@@ -89,7 +89,11 @@ af2's figures include the 7 glitched stages described under [Known issue](#known
 
 #### Known issue: RAPL counter glitch in the AF2 environment
 
-7 of the 135 stages tracked in the `af2` environment report **exactly one RAPL counter range (0.0729 kWh = `max_energy_range_uj`) too much CPU energy**: the step-2 MSA build for T1299; `af2` inference for T1104, T1114s2, T1145, T1159 and T1272s9; `af2_mmseqs2` inference for T1137s7. For example, T1104's af2 inference reports 0.0749 kWh in 110 s, which would be 2.4 kW from a 165 W processor. The independent RAPL log agrees with CodeCarbon to within 0.0001 kWh on normal stages and is lower by exactly 0.0729 kWh on all 7. The glitch does not coincide with real counter wraps and none of the 360 stages in the other environments shows it. The values above are CodeCarbon's raw readout; the cause is being investigated and a correction has not been applied.
+**CodeCarbon 3.2.3 sometimes adds one or two whole RAPL counter ranges (0.0729 kWh each, `max_energy_range_uj`) to the CPU energy of AF2 stages. Round 1's figures are corrected for it.**
+
+- **Cause** (diagnosed with an instrumented re-run, `results/diagnostics/rapl_glitch_20261217/`, not in git): CodeCarbon starts a new measurement thread every second, and its RAPL reader is not thread-safe. In the AF2 runs the tracker runs inside the AF2 Python process, where JAX keeps the CPU busy; the measurement threads then stall (gaps of up to 22 s) and fire several at once. When two update the counter at the same time, one compares an older reading with the newer stored value, takes it for a counter wrap and adds a full range; both threads can then pick up the inflated delta, adding two ranges. The other models and the MMseqs2 step run the tracker in a separate, mostly idle wrapper process and never showed it (0 of 360 stages in round 1).
+- **Correction (round 1):** `protocol/04_summarize.py` integrates the round's independent RAPL log (`rapl.csv`, 5 s samples) over each stage's window. Where CodeCarbon's CPU energy exceeds it by a whole number of ranges (within 0.002 kWh), exactly those ranges are removed; energy and both CO₂ figures follow. In round 1 this applies to **8 of 495 stages**, all in the AF2 environment: the step-2 MSA build of T1137s7 and T1299; `af2` inference of T1104, T1114s2, T1145, T1159 and T1272s9; `af2_mmseqs2` inference of T1137s7 (0.5825 kWh in total). After correction these agree with the RAPL log to within 0.0001 kWh; every other stage already agreed to within 0.0002 kWh. Raw values stay in the CodeCarbon CSVs and in the `*_raw` columns of `summary/per_target.csv`; the list is `results/protocol_v1/rep1/summary/rapl_corrections.csv`, and `scripts/06_summarize_across_reps.py --cpu-corrections rep1=…` applies it to the cross-round tables.
+- **Rounds 2 and 3** track AF2 like every other model, with the CodeCarbon 3.2.3 tracker in a separate wrapper process, so the glitch should not occur; the same check still runs on every round. After round 3, round 1's AF2 parts (step-2 MSA build, `af2` and `af2_mmseqs2` inference) will be re-run the same way so that all three rounds use one method.
 
 #### Known limitation: T1185s1/T1185s2
 
@@ -111,8 +115,8 @@ CPU / GPU / RAM energy from the per-(target, model, stage) CodeCarbon CSVs, summ
 
 | Model | CPU (kWh, RAPL) | GPU (kWh, NVML) | RAM (kWh, estimate) | Total (kWh) | GPU share (%) | Stage wall time (h) |
 |---|---:|---:|---:|---:|---:|---:|
-| af2 | 2.3356 | 0.5581 | 0.4154 | 3.3091 | 16.9 | 22.09 |
-| af2_mmseqs2 | 0.6932 | 0.4359 | 0.3704 | 1.4994 | 29.1 | 12.09 |
+| af2 | 1.8259 | 0.5581 | 0.4154 | 2.7993 | 19.9 | 22.09 |
+| af2_mmseqs2 | 0.6203 | 0.4359 | 0.3704 | 1.4266 | 30.6 | 12.09 |
 | colabfold | 0.6259 | 0.3822 | 0.3415 | 1.3496 | 28.3 | 12.05 |
 | openfold | 0.5594 | 0.4079 | 0.3334 | 1.3007 | 31.4 | 11.17 |
 | boltz2 | 0.5515 | 0.3420 | 0.3327 | 1.2262 | 27.9 | 11.10 |
@@ -203,7 +207,11 @@ bash protocol/00_setup_codecarbon.sh                         # once: CodeCarbon 
 bash protocol/run_round.sh rep1                              # ~42 h: steps 1-4
 conda run -n folding-benchmark python scripts/06_summarize_across_reps.py --protocol-v1 \
   --run-dirs results/protocol_v1/rep*/03_inference/*_combine-9models-gpu_rep* \
-  --rep-labels rep1 rep2 rep3 --out-dir results/protocol_v1/replicate_summary_9models
+  --rep-labels rep1 rep2 rep3 \
+  --cpu-corrections rep1=results/protocol_v1/rep1/summary/rapl_corrections.csv \
+                    rep2=results/protocol_v1/rep2/summary/rapl_corrections.csv \
+                    rep3=results/protocol_v1/rep3/summary/rapl_corrections.csv \
+  --out-dir results/protocol_v1/replicate_summary_9models
 ```
 
 `PROTOCOL.md` also gives a 2-target smoke test (~1.5 h). The kit in `reproduction/` reproduces the pre-protocol results on `main`.

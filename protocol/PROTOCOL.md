@@ -32,7 +32,7 @@ Independently of CodeCarbon, `scripts/log_rapl.sh` (RAPL package + DRAM) and `sc
 | 1 | `protocol/01_msa_mmseqs2.sh <rep>` | ColabFold/GPU-MMseqs2 search (`colabfold_search`) per target: the shared MSA | ~10 h |
 | 2 | `protocol/02_msa_af2.sh <rep>` | AlphaFold2's own jackhmmer/HHblits/HHsearch search + `features.pkl` per target, no inference. A target whose HHblits fails on BFD/UniRef30 is retried once with `full_dbs_query_only_bfd`. This always happens for T1185s1/T1185s2: HHblits aborts on the database entry UniRef100_Q0F0S0 in UniRef30_2021_03, which is kept unpatched on purpose (see README, *Known limitation: T1185s1/T1185s2*); only the retry is counted | ~20 h |
 | 3 | `protocol/03_inference.sh <rep>` | inference of all 9 models on the step 1–2 MSAs, then combine, references, scoring | ~12 h |
-| 4 | `protocol/04_summarize.py <round dir>` | per-step and per-model runtime, energy, CO₂ (KOR and world) | seconds |
+| 4 | `protocol/04_summarize.py <round dir>` | per-step and per-model runtime, energy, CO₂ (KOR and world), after removing CodeCarbon RAPL glitches confirmed by the round's own RAPL log | seconds |
 
 Step 3 model inputs: chai1, esmfold, omegafold need no MSA. colabfold, boltz2, openfold and protenix use the step 1 A3M, and af2_mmseqs2 uses it after conversion to AF2 features. af2 uses the step 2 `features.pkl`. Each model's inference is its own CodeCarbon stage. A per-model cost is that inference plus the MSA step it consumes: step 1 for the five shared-MSA models, step 2 for af2. Step 1 is built once and charged to five models, so per-model totals are **not additive** across models.
 
@@ -71,7 +71,7 @@ results/protocol_v1/<rep>/
   01_msa_mmseqs2/  msa_runtimes.csv, predictions/<t>/colabfold/{carbon/*.csv, tmp_colabfold_msa_search/*.a3m}
   02_msa_af2/      feature_runtimes.csv, <t>/af2/{af2_features/features.pkl, precomputed_cost.json, carbon/*.csv}
   03_inference/    *_combine-9models-gpu_<rep>/ (predictions, scores, prediction_manifest.csv)
-  summary/         per_target.csv, steps.csv, models.csv, summary.md
+  summary/         per_target.csv, steps.csv, models.csv, rapl_corrections.csv, summary.md
 ```
 
-Every number in `summary/` is traceable to one CodeCarbon CSV, listed in `per_target.csv`, and the summary reports the CodeCarbon version, tracking mode and country found in those CSVs, so a mixed setup is visible.
+Every number in `summary/` is traceable to one CodeCarbon CSV, listed in `per_target.csv`, and the summary reports the CodeCarbon version, tracking mode and country found in those CSVs, so a mixed setup is visible. `rapl_corrections.csv` lists every stage where CodeCarbon's CPU energy exceeded the round's RAPL log (`rapl.csv`) by a whole number of counter ranges and was corrected; the raw values stay in the `*_raw` columns of `per_target.csv` (see the README, *Known issue: RAPL counter glitch*).

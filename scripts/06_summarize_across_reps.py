@@ -112,6 +112,56 @@ def load_manifest(run_dir: Path, rep: str) -> pd.DataFrame:
     return df
 
 
+# Manifest (energy, CO2) column pairs touched by a RAPL glitch correction, by CodeCarbon stage.
+CORRECTION_COLUMNS = {
+    "inference": [("inference_energy_consumed_kwh", "inference_carbon_emissions_g"),
+                  ("af2_inference_energy_consumed_kwh", "af2_inference_carbon_emissions_g")],
+    "msa_features": [("msa_build_energy_consumed_kwh", "msa_build_carbon_emissions_g"),
+                     ("msa_feature_energy_consumed_kwh", "msa_feature_carbon_emissions_g")],
+}
+
+
+def load_cpu_corrections(specs: list[str]) -> dict[str, pd.DataFrame]:
+    """rep=path pairs -> that round's rapl_corrections.csv (protocol/04_summarize.py)."""
+    out = {}
+    for spec in specs:
+        rep, _, path = spec.partition("=")
+        df = pd.read_csv(resolve(path))
+        out[rep] = df[["target_id", "model", "stage", "kwh_removed"]]
+        print(f"{rep}: applying {len(df)} RAPL glitch correction(s), {df.kwh_removed.sum():.4f} kWh")
+    return out
+
+
+def correct_manifest(df: pd.DataFrame, corr: pd.DataFrame | None) -> pd.DataFrame:
+    """Remove glitch energy from the manifest; CO2 is reduced at that column's own intensity."""
+    if corr is None:
+        return df
+    df = df.copy()
+    for _, c in corr.iterrows():
+        m = (df["target_id"] == c.target_id) & (df["model"] == c.model)
+        pairs = [("total_energy_consumed_kwh", "total_carbon_emissions_g")] + CORRECTION_COLUMNS.get(c.stage, [])
+        for e_col, g_col in pairs:
+            if e_col not in df.columns or g_col not in df.columns:
+                continue
+            e = pd.to_numeric(df.loc[m, e_col], errors="coerce")
+            g = pd.to_numeric(df.loc[m, g_col], errors="coerce")
+            df.loc[m, g_col] = g - c.kwh_removed * g / e
+            df.loc[m, e_col] = e - c.kwh_removed
+    return df
+
+
+def correct_device(df: pd.DataFrame, corr: pd.DataFrame | None) -> pd.DataFrame:
+    if corr is None or df.empty:
+        return df
+    df = df.copy()
+    for _, c in corr.iterrows():
+        m = ((df["target_id"] == c.target_id) & (df["model"] == c.model)
+             & (df["stage"] == c.stage) & ~df["attributed"])
+        df.loc[m, "cpu_energy"] -= c.kwh_removed
+        df.loc[m, "energy_consumed"] -= c.kwh_removed
+    return df
+
+
 def load_accuracy(run_dir: Path, rep: str) -> pd.DataFrame:
     """Per (model, target) best lDDT-Ca from the per-target model summaries."""
     scores_dir = run_dir / "scores"
@@ -181,9 +231,10 @@ MEASUREMENT_NOTE_V1 = (
     "(measured; whole package, RAPL cannot be split by process). GPU energy is NVML for the "
     "benchmark GPU only. RAM energy is CodeCarbon's estimate from the resident memory of the "
     "tracked process tree. CO2 columns use Korea's grid as recorded by CodeCarbon; the "
-    "GPU-only CO2 column uses the world average (475 g/kWh). Known issue: 7 AF2-environment "
-    "stages in rep1 carry one RAPL counter range (0.0729 kWh) too much CPU energy; values "
-    "here are CodeCarbon's raw readout."
+    "GPU-only CO2 column uses the world average (475 g/kWh). Where --cpu-corrections is given, "
+    "whole RAPL counter ranges that CodeCarbon added by mistake (a thread-safety glitch seen in "
+    "the AF2 environment) have been removed, as listed in each round's "
+    "summary/rapl_corrections.csv."
 )
 LABELS = {
     "energy": "energy (kWh, CPU/RAM estimated)", "co2": "CO2 (g, CPU/RAM estimated)",
@@ -836,6 +887,9 @@ def main() -> None:
                         help="CSV from scripts/log_gpu_power.sh covering the MSA-only runs.")
     parser.add_argument("--benchmark-gpu", type=int, default=1,
                         help="nvidia-smi index of the GPU the benchmark ran on (default 1).")
+    parser.add_argument("--cpu-corrections", nargs="*", default=[], metavar="REP=CSV",
+                        help="apply a round's RAPL glitch corrections (summary/rapl_corrections.csv "
+                             "from protocol/04_summarize.py), e.g. rep1=results/protocol_v1/rep1/summary/rapl_corrections.csv")
     parser.add_argument("--protocol-v1", action="store_true",
                         help="label tables for protocol v1 (CodeCarbon 3.2.3, process mode, KOR, RAPL)")
     parser.add_argument("--strict", action="store_true",
@@ -862,7 +916,9 @@ def main() -> None:
     nondeterministic = {m.strip() for m in args.nondeterministic_models.split(",") if m.strip()}
     expect_reuse = {m.strip() for m in args.expect_msa_reuse.split(",") if m.strip()}
 
-    manifests = [classify_msa_roles(load_manifest(d, r)) for d, r in zip(run_dirs, reps)]
+    corrections = load_cpu_corrections(args.cpu_corrections)
+    manifests = [classify_msa_roles(correct_manifest(load_manifest(d, r), corrections.get(r)))
+                 for d, r in zip(run_dirs, reps)]
     keep, dropped = intersect_reps(manifests)
     if not keep:
         raise SystemExit("No (target, model) pair succeeded in every replicate; nothing to compare.")
@@ -892,7 +948,7 @@ def main() -> None:
     acc = accuracy_consistency(pd.concat(acc_frames, ignore_index=True), keep,
                                args.lddt_tol, nondeterministic)
 
-    dev_frames = [load_device_energy(d, r) for d, r in zip(run_dirs, reps)]
+    dev_frames = [correct_device(load_device_energy(d, r), corrections.get(r)) for d, r in zip(run_dirs, reps)]
     dev = pd.concat(dev_frames, ignore_index=True) if dev_frames else pd.DataFrame()
     dev_by_stage, dev_by_model, dev_across = device_energy_tables(dev)
 
