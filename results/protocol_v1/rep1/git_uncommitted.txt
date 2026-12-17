@@ -1,0 +1,10 @@
+ M scripts/06_summarize_across_reps.py
+ M scripts/carbon_tracking.py
+ M scripts/run_af2_split_pipeline.py
+ M scripts/run_two_more_reps.sh
+?? protocol/
+?? scripts/log_gpu_power.sh
+?? scripts/log_rapl.sh
+?? scripts/make_precomputed_msa_from_msa_only.py
+?? scripts/queue_cc327_reps.sh
+?? scripts/run_msa_only_reps.sh

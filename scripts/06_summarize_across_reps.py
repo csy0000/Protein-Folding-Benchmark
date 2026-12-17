@@ -17,13 +17,22 @@ Two accounting subtleties it exists to get right:
 
 Usage:
     python scripts/06_summarize_across_reps.py \
-        --run-dirs results/2026-06-09-combine-8models-gpu \
-                   results/<TS>_combine-8models-gpu_rep2 \
-                   results/<TS>_combine-8models-gpu_rep3
+        --run-dirs results/<TS>_combine-8models-gpu_rep2 \
+                   results/<TS>_combine-8models-gpu_rep3 \
+                   results/<TS>_combine-8models-gpu_rep4 \
+        --msa-only-dirs results/<TS>_colabfold_msa_only_rep5 results/<TS>_colabfold_msa_only_rep6 \
+        --rapl-log results/run_msa_only_reps.rapl.csv \
+        --gpu-power-log results/run_msa_only_reps.gpu_power.csv
+
+rep1 is excluded from energy: most of its models ran under CodeCarbon 3.2.7 (CPU-load
+estimate) where reps 2-4 used 2.2.2 (constant), and its GPU energy is ~2x reps 2-3 even for
+colabfold (same CodeCarbon version in every rep) -- unexplained; rep1 had no idle gate.
 """
 
 import argparse
+import re
 import sys
+from datetime import datetime
 from collections import defaultdict
 from pathlib import Path
 
@@ -138,6 +147,31 @@ CARBON_STAGE_SUFFIXES = (
 
 DEVICE_ENERGY_COLS = ["cpu_energy", "gpu_energy", "ram_energy", "energy_consumed"]
 
+# CodeCarbon offline world average, as used by every run in this repo.
+CARBON_INTENSITY_G_PER_KWH = 475.0
+
+# What each CodeCarbon device column actually is on this machine (verified 2026-12-14):
+# Intel RAPL was root-only for every replicate up to rep4, so CPU energy is an estimate
+# (CodeCarbon 2.2.2: constant 42.5 W; 3.2.7: 165 W x (0.1 + 0.9 x load^3), floor 16.5 W).
+# RAM is always CodeCarbon's fixed 70 W estimate, even with RAPL readable (measured DRAM
+# draw is ~12 W). Only GPU energy (NVML) is measured in every replicate. CodeCarbon 3.2.7
+# follows CUDA_VISIBLE_DEVICES (benchmark GPU only); 2.2.2 ignores it and sums all three
+# cards, including the idle draw of the two unused ones (~15 W in rep4, ~39 W in Oct 2026).
+MEASUREMENT_NOTE = (
+    "**Only GPU energy is measured in every replicate.** GPU energy comes from NVML. "
+    "CodeCarbon 3.2.7 rows (colabfold and the shared MSA build) cover the benchmark GPU only; "
+    "2.2.2 rows (other models in reps 2-4, af2 everywhere) sum all three GPUs, including the "
+    "idle draw of the two unused cards (~15 W in rep4, ~39 W in Oct 2026), i.e. an extra "
+    "0.015-0.04 kWh per hour of stage time. "
+    "Through rep4 the Intel RAPL counters were root-only, so CodeCarbon *estimated* CPU "
+    "energy (v2.2.2: constant 42.5 W; v3.2.7: 165 W x (0.1 + 0.9 x load^3), floor 16.5 W). "
+    "RAM is always CodeCarbon's fixed 70 W estimate (measured DRAM draw on this machine is "
+    "~12 W). CPU, RAM, total energy and total CO2 are therefore model-based estimates and "
+    "depend on the CodeCarbon version; use the GPU columns for cross-model comparison. The "
+    "shared MSA build, which is CPU-bound, is reported separately from RAPL-measured "
+    "MSA-only replicates where available."
+)
+
 
 def shared_msa_consumers(run_dir: Path) -> dict[str, set[str]]:
     """target_id -> models fed a pre-built ColabFold A3M they did not build themselves.
@@ -211,6 +245,107 @@ def load_device_energy(run_dir: Path, rep: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def load_rapl_log(path: Path | None) -> pd.DataFrame:
+    """Machine-level RAPL samples written by scripts/log_rapl.sh (epoch, pkg_w, dram_w)."""
+    if path is None or not path.is_file():
+        return pd.DataFrame()
+    df = pd.read_csv(path)
+    return df.sort_values("epoch").reset_index(drop=True)
+
+
+def integrate_rapl(rapl: pd.DataFrame, start: float, end: float) -> tuple[float, float, float]:
+    """(pkg kWh, dram kWh, covered fraction) over [start, end]; each sample covers the
+    interval ending at its epoch."""
+    if rapl.empty or end <= start:
+        return np.nan, np.nan, 0.0
+    ends = rapl["epoch"].to_numpy()
+    begins = np.concatenate([[ends[0] - 5.0], ends[:-1]])
+    overlap = np.clip(np.minimum(ends, end) - np.maximum(begins, start), 0, None)
+    covered = float(overlap.sum()) / (end - start)
+    pkg = float((overlap * rapl["pkg_w"].to_numpy()).sum()) / 3.6e6
+    dram = float((overlap * rapl["dram_w"].to_numpy()).sum()) / 3.6e6
+    return pkg, dram, covered
+
+
+def load_gpu_log(path: Path | None) -> pd.DataFrame:
+    """Per-GPU power samples written by scripts/log_gpu_power.sh (epoch, gpu_index, power_w)."""
+    if path is None or not path.is_file():
+        return pd.DataFrame()
+    df = pd.read_csv(path)
+    df = df[pd.to_numeric(df["gpu_index"], errors="coerce").notna()]
+    for column in ("epoch", "gpu_index", "power_w"):
+        df[column] = pd.to_numeric(df[column], errors="coerce")
+    return df.dropna(subset=["epoch", "power_w"]).sort_values("epoch")
+
+
+def integrate_gpu(gpu_log: pd.DataFrame, gpu: int, start: float, end: float) -> float:
+    """kWh drawn by one GPU over [start, end] (trapezoid over samples); NaN if poorly covered."""
+    if gpu_log.empty:
+        return np.nan
+    g = gpu_log[gpu_log["gpu_index"] == gpu]
+    g = g[(g["epoch"] >= start) & (g["epoch"] <= end)]
+    if len(g) < 2 or (g["epoch"].iat[-1] - g["epoch"].iat[0]) < 0.95 * (end - start) - 10:
+        return np.nan
+    return float(np.trapezoid(g["power_w"], g["epoch"])) / 3.6e6 * (end - start) / (
+        g["epoch"].iat[-1] - g["epoch"].iat[0])
+
+
+def load_msa_only(run_dir: Path, rep: str, rapl: pd.DataFrame,
+                  gpu_log: pd.DataFrame | None = None, benchmark_gpu: int = 1) -> pd.DataFrame:
+    """Per-target shared-MSA build cost from an MSA-only replicate (run_msa_only_reps.sh).
+
+    These runs had RAPL readable, so CodeCarbon's cpu_energy is measured. The RAM column is
+    still CodeCarbon's fixed estimate; when a RAPL log covers the run, the measured DRAM
+    energy is integrated over each target's window and reported next to it.
+    """
+    rows = []
+    for path in sorted(run_dir.glob("predictions/*/colabfold/carbon/*msa_build_emissions.csv")):
+        df = pd.read_csv(path)
+        r = df.iloc[-1]
+        duration = float(r["duration"])
+        # CodeCarbon writes naive local time; fromisoformat().timestamp() treats it as local.
+        end = datetime.fromisoformat(str(r["timestamp"])).timestamp()
+        pkg, dram, covered = integrate_rapl(rapl, end - duration, end)
+        if covered < 0.95:
+            pkg = dram = np.nan
+        gpu_b = integrate_gpu(gpu_log, benchmark_gpu, end - duration, end)
+        cpu, gpu = float(r["cpu_energy"]), float(r["gpu_energy"])
+        rows.append({
+            "rep": rep, "target_id": path.parent.parent.parent.name,
+            "codecarbon_version": r.get("codecarbon_version"),
+            "cpu_power_w_last": float(r["cpu_power"]),
+            "wall_time_sec": duration,
+            "cpu_energy_kwh": cpu, "gpu_energy_kwh": gpu,
+            "ram_energy_kwh_codecarbon_estimate": float(r["ram_energy"]),
+            "rapl_pkg_kwh": pkg, "rapl_dram_kwh": dram, "rapl_coverage": covered,
+            "benchmark_gpu_energy_kwh": gpu_b,
+            # Measured total: RAPL package (via CodeCarbon) + NVML GPU + RAPL DRAM if logged.
+            # Measured total: RAPL package (via CodeCarbon) + benchmark GPU only (falls back to
+            # CodeCarbon's all-GPU figure if no per-GPU log) + RAPL DRAM. NaN if DRAM unlogged.
+            "measured_energy_kwh": cpu + (gpu if np.isnan(gpu_b) else gpu_b) + dram,
+        })
+    if not rows:
+        print(f"WARNING: {rep}: no msa_build CSVs under {run_dir}", file=sys.stderr)
+    return pd.DataFrame(rows)
+
+
+def msa_only_tables(msa: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(per rep totals, across-rep mean/std) for the MSA-only replicates."""
+    if msa.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    cols = ["wall_time_sec", "cpu_energy_kwh", "gpu_energy_kwh", "benchmark_gpu_energy_kwh",
+            "ram_energy_kwh_codecarbon_estimate", "rapl_dram_kwh", "measured_energy_kwh"]
+    # A replicate's total is only defined if every target was measured: skipna=False.
+    per_rep = msa.groupby("rep")[cols].agg(lambda x: x.sum(skipna=False)).reset_index()
+    per_rep["n_targets"] = msa.groupby("rep")["target_id"].nunique().to_numpy()
+    per_rep["measured_co2_g"] = per_rep["measured_energy_kwh"] * CARBON_INTENSITY_G_PER_KWH
+    row = {"n_reps": len(per_rep)}
+    for metric in cols + ["measured_co2_g"]:
+        m, s = mean_value(per_rep[metric]), sample_std(per_rep[metric])
+        row[f"mean_{metric}"], row[f"std_{metric}"] = m, s
+    return per_rep, pd.DataFrame([row])
+
+
 def device_energy_tables(dev: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """(per rep x model x stage, per rep x model, across-rep mean/std per model)."""
     if dev.empty:
@@ -238,9 +373,11 @@ def device_energy_tables(dev: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame,
 
     by_stage["gpu_share_pct"] = gpu_share(by_stage)
     by_model["gpu_share_pct"] = gpu_share(by_model)
+    for frame in (by_stage, by_model):
+        frame["gpu_co2_g"] = frame["gpu_energy_kwh"] * CARBON_INTENSITY_G_PER_KWH
 
     metrics = ["cpu_energy_kwh", "gpu_energy_kwh", "ram_energy_kwh",
-               "measured_energy_kwh", "gpu_share_pct", "wall_time_sec"]
+               "measured_energy_kwh", "gpu_share_pct", "wall_time_sec", "gpu_co2_g"]
     rows = []
     for model, group in by_model.groupby("model", sort=True):
         row = {"model": model, "n_reps": int(group["rep"].nunique())}
@@ -448,7 +585,9 @@ def write_markdown(summary: pd.DataFrame, totals: pd.DataFrame, acc: pd.DataFram
                    drift: pd.DataFrame, dropped: pd.DataFrame, reps: list[str],
                    run_dirs: list[Path], tol: float, output: Path,
                    dev_across: pd.DataFrame | None = None,
-                   dev_by_stage: pd.DataFrame | None = None) -> None:
+                   dev_by_stage: pd.DataFrame | None = None,
+                   msa_per_rep: pd.DataFrame | None = None,
+                   msa_across: pd.DataFrame | None = None) -> None:
     def fmt(value: object, places: int = 5) -> str:
         if pd.isna(value):
             return ""
@@ -475,6 +614,8 @@ def write_markdown(summary: pd.DataFrame, totals: pd.DataFrame, acc: pd.DataFram
         "",
         "All mean ± std below are **across replicates**, not across targets.",
         "",
+        MEASUREMENT_NOTE,
+        "",
         "## Per-model cost",
         "",
         "Per-model cost is *attributed* cost: correct for comparing models to each other, "
@@ -484,7 +625,7 @@ def write_markdown(summary: pd.DataFrame, totals: pd.DataFrame, acc: pd.DataFram
         "",
     ]
     headers = ["model", "n_reps", "msa_role", "total runtime (h)", "inference runtime (h)",
-               "energy (kWh)", "CO2 (g)", "runtime CV"]
+               "energy (kWh, CPU/RAM estimated)", "CO2 (g, CPU/RAM estimated)", "runtime CV"]
     lines += ["| " + " | ".join(headers) + " |",
               "| " + " | ".join(["---"] * len(headers)) + " |"]
     incomparable = []
@@ -543,16 +684,18 @@ def write_markdown(summary: pd.DataFrame, totals: pd.DataFrame, acc: pd.DataFram
             "and GPU are partly busy, so there is no meaningful per-device wall time.",
             "",
         ]
-        d_headers = ["model", "n_reps", "CPU (kWh)", "GPU (kWh)", "RAM (kWh)",
-                     "measured total (kWh)", "GPU share (%)", "stage wall time (h)"]
+        d_headers = ["model", "n_reps", "GPU (kWh, measured)", "GPU CO2 (g, measured)",
+                     "CPU (kWh, estimated)", "RAM (kWh, estimated)",
+                     "CodeCarbon total (kWh)", "GPU share (%)", "stage wall time (h)"]
         lines += ["| " + " | ".join(d_headers) + " |",
                   "| " + " | ".join(["---"] * len(d_headers)) + " |"]
         for _, row in dev_across.iterrows():
             lines.append("| " + " | ".join([
                 str(row["model"]),
                 str(int(row["n_reps"])),
-                pm(row["mean_cpu_energy_kwh"], row["std_cpu_energy_kwh"], 1.0, 4),
                 pm(row["mean_gpu_energy_kwh"], row["std_gpu_energy_kwh"], 1.0, 4),
+                pm(row["mean_gpu_co2_g"], row["std_gpu_co2_g"], 1.0, 1),
+                pm(row["mean_cpu_energy_kwh"], row["std_cpu_energy_kwh"], 1.0, 4),
                 pm(row["mean_ram_energy_kwh"], row["std_ram_energy_kwh"], 1.0, 4),
                 pm(row["mean_measured_energy_kwh"], row["std_measured_energy_kwh"], 1.0, 4),
                 pm(row["mean_gpu_share_pct"], row["std_gpu_share_pct"], 1.0, 1),
@@ -565,6 +708,45 @@ def write_markdown(summary: pd.DataFrame, totals: pd.DataFrame, acc: pd.DataFram
                 f"Stages present: {', '.join(stages)}. Per-stage and per-replicate breakdowns are "
                 "in reps_device_energy_by_stage.csv and reps_device_energy_per_rep.csv.",
             ]
+
+    if msa_across is not None and not msa_across.empty:
+        a = msa_across.iloc[0]
+        lines += [
+            "", "## Shared ColabFold/MMseqs2 MSA build, measured (MSA-only replicates)", "",
+            "Separate MSA-only runs with Intel RAPL readable: CPU energy is the RAPL package "
+            "domain; GPU benchmark is GPU 1 alone, integrated from scripts/log_gpu_power.sh "
+            "(GPU CodeCarbon is CodeCarbon's NVML figure, for comparison); DRAM is the RAPL DRAM domain "
+            "integrated from scripts/log_rapl.sh. The measured total uses CPU + GPU benchmark "
+            "+ DRAM. CodeCarbon's fixed 70 W RAM estimate is shown for "
+            "comparison only. Whole benchmark (45 targets), per replicate.",
+            "",
+        ]
+        m_headers = ["rep", "targets", "wall time (h)", "CPU (kWh)", "GPU CodeCarbon (kWh)",
+                     "GPU benchmark (kWh)", "DRAM (kWh)",
+                     "measured total (kWh)", "measured CO2 (g)", "RAM est. (kWh, not used)"]
+        lines += ["| " + " | ".join(m_headers) + " |",
+                  "| " + " | ".join(["---"] * len(m_headers)) + " |"]
+        for _, row in msa_per_rep.iterrows():
+            lines.append("| " + " | ".join([
+                str(row["rep"]), str(int(row["n_targets"])),
+                fmt(row["wall_time_sec"] / 3600, 2), fmt(row["cpu_energy_kwh"], 3),
+                fmt(row["gpu_energy_kwh"], 3), fmt(row["benchmark_gpu_energy_kwh"], 3),
+                fmt(row["rapl_dram_kwh"], 3),
+                fmt(row["measured_energy_kwh"], 3), fmt(row["measured_co2_g"], 1),
+                fmt(row["ram_energy_kwh_codecarbon_estimate"], 3),
+            ]) + " |")
+        lines.append("| " + " | ".join([
+            f"mean (n={int(a['n_reps'])})", "",
+            pm(a["mean_wall_time_sec"], a["std_wall_time_sec"], 3600.0, 2),
+            pm(a["mean_cpu_energy_kwh"], a["std_cpu_energy_kwh"], 1.0, 3),
+            pm(a["mean_gpu_energy_kwh"], a["std_gpu_energy_kwh"], 1.0, 3),
+            pm(a["mean_benchmark_gpu_energy_kwh"], a["std_benchmark_gpu_energy_kwh"], 1.0, 3),
+            pm(a["mean_rapl_dram_kwh"], a["std_rapl_dram_kwh"], 1.0, 3),
+            pm(a["mean_measured_energy_kwh"], a["std_measured_energy_kwh"], 1.0, 3),
+            pm(a["mean_measured_co2_g"], a["std_measured_co2_g"], 1.0, 1),
+            pm(a["mean_ram_energy_kwh_codecarbon_estimate"],
+               a["std_ram_energy_kwh_codecarbon_estimate"], 1.0, 3),
+        ]) + " |")
 
     lines += ["", "## Accuracy consistency across replicates", ""]
     if acc.empty:
@@ -621,6 +803,14 @@ def main() -> None:
                         help="Comma list exempt from the accuracy-consistency gate.")
     parser.add_argument("--expect-msa-reuse", default=DEFAULT_EXPECT_MSA_REUSE,
                         help="Comma list allowed to change MSA builder/reuser role between reps.")
+    parser.add_argument("--msa-only-dirs", nargs="*", default=[],
+                        help="MSA-only replicate dirs (scripts/run_msa_only_reps.sh), RAPL readable.")
+    parser.add_argument("--rapl-log", default=None,
+                        help="CSV from scripts/log_rapl.sh covering the MSA-only runs (DRAM energy).")
+    parser.add_argument("--gpu-power-log", default=None,
+                        help="CSV from scripts/log_gpu_power.sh covering the MSA-only runs.")
+    parser.add_argument("--benchmark-gpu", type=int, default=1,
+                        help="nvidia-smi index of the GPU the benchmark ran on (default 1).")
     parser.add_argument("--strict", action="store_true",
                         help="Exit 1 if any violation, drift ERROR, or dropped pair is found.")
     args = parser.parse_args()
@@ -677,8 +867,23 @@ def main() -> None:
     dev = pd.concat(dev_frames, ignore_index=True) if dev_frames else pd.DataFrame()
     dev_by_stage, dev_by_model, dev_across = device_energy_tables(dev)
 
+    rapl = load_rapl_log(resolve(args.rapl_log) if args.rapl_log else None)
+    gpu_log = load_gpu_log(resolve(args.gpu_power_log) if args.gpu_power_log else None)
+
+    def msa_label(path: Path) -> str:
+        match = re.search(r"(rep\d+)$", path.name)
+        return match.group(1) if match else path.name
+
+    msa_frames = [load_msa_only(resolve(d), msa_label(resolve(d)), rapl, gpu_log, args.benchmark_gpu)
+                  for d in args.msa_only_dirs]
+    msa = pd.concat(msa_frames, ignore_index=True) if msa_frames else pd.DataFrame()
+    msa_per_rep, msa_across = msa_only_tables(msa)
+
     out_dir = resolve(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if not msa.empty:
+        msa.to_csv(out_dir / "msa_only_measured_per_target.csv", index=False)
+        msa_per_rep.to_csv(out_dir / "msa_only_measured_per_rep.csv", index=False)
     summary.to_csv(out_dir / "reps_model_cost_summary.csv", index=False)
     per_rep.to_csv(out_dir / "reps_per_rep_model_cost.csv", index=False)
     spread.to_csv(out_dir / "reps_model_target_cost_spread.csv", index=False)
@@ -694,7 +899,8 @@ def main() -> None:
         dev_by_model.to_csv(out_dir / "reps_device_energy_per_rep.csv", index=False)
         dev_across.to_csv(out_dir / "reps_device_energy_summary.csv", index=False)
     write_markdown(summary, totals, acc, drift, dropped, reps, run_dirs,
-                   args.lddt_tol, out_dir / "reps_model_cost_summary.md", dev_across, dev_by_stage)
+                   args.lddt_tol, out_dir / "reps_model_cost_summary.md", dev_across, dev_by_stage,
+                   msa_per_rep, msa_across)
 
     display = summary[["model", "n_reps", "msa_role", "mean_total_runtime_sec",
                        "std_total_runtime_sec", "cv_total_runtime_sec", "mean_total_co2_g"]]
