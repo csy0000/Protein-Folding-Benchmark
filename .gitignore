@@ -37,3 +37,6 @@ results/**/*.a3m
 results/**/*.sto
 results/**/predictions/
 results/**/_superseded/
+
+# Archived pre-protocol-v1 runs (see results/_archive_pre_protocol_v1/README.md)
+results/_archive_pre_protocol_v1/
