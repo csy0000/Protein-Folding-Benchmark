@@ -402,6 +402,21 @@ def run_inference_stage(
     return ranked
 
 
+def write_features_only_cost(args: argparse.Namespace, target_id: str, feature_row: dict[str, Any]) -> None:
+    """precomputed_cost.json in the layout load_precomputed_cost()/precomputed_feature_row() read."""
+    cost = {
+        "tool": "AlphaFold2 jackhmmer/HHblits/HHsearch (official AF2 data pipeline)",
+        "target_id": target_id,
+        "af2_db_preset": args.db_preset,
+        "msa_feature_runtime_sec": feature_row["stage_runtime_sec"],
+        "msa_feature_energy_consumed_kwh": feature_row["stage_energy_consumed_kwh"],
+        "msa_feature_carbon_emissions_g": feature_row["stage_carbon_emissions_g"],
+        "af2_feature_stage": feature_row,
+        "source_run": str(args.output_dir),
+    }
+    (args.output_dir / "precomputed_cost.json").write_text(json.dumps(cost, indent=2) + "\n")
+
+
 def float_value(row: dict[str, Any], key: str) -> float:
     try:
         return float(row.get(key, "") or 0.0)
@@ -516,6 +531,15 @@ def main() -> None:
         "--reuse-features-from tree was built by build_af2_mmseqs2_features.py.",
     )
     parser.add_argument("--use-precomputed-msas", action="store_true")
+    parser.add_argument(
+        "--features-only",
+        action="store_true",
+        default=os.environ.get("AF2_FEATURES_ONLY", "") == "1",
+        help="Run only the msa_features stage (database search + features.pkl), then write "
+             "precomputed_cost.json next to it so a later inference run can reuse the features "
+             "via AF2_REUSE_FEATURES_FROM / AF2_REUSE_FEATURES_COST_FROM and be charged this "
+             "stage's measured cost. Used by protocol/03_msa_af2.sh.",
+    )
     parser.add_argument("--track-carbon", action="store_true")
     parser.add_argument("--carbon-country-iso-code", default=os.environ.get("AF2_CARBON_COUNTRY_ISO_CODE", "WORLD"))
     parser.add_argument("--carbon-output-dir", default=os.environ.get("AF2_CARBON_OUTPUT_DIR", ""))
@@ -579,6 +603,11 @@ def main() -> None:
                 lambda: run_feature_stage(args, fasta_path, args.features_dir),
                 "Official AlphaFold2 database search and feature/template generation.",
             )
+        if args.features_only:
+            if args.reuse_features_from:
+                raise SystemExit("--features-only cannot be combined with --reuse-features-from")
+            write_features_only_cost(args, target_id, feature_row)
+            return
         ranked, inference_row = run_stage(
             args,
             target_id,

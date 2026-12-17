@@ -7,7 +7,7 @@ Local benchmark harness for protein structure prediction. Runs 8 predictors on 4
 - **Targets:** 45 unique CASP15/CASP16 monomer domains (<1000 residues): 33 from CASP15 (2022) and 12 from CASP16 (2024). The working target set is defined by `results/2026-06-06-combine-8models/metadata/scoring_targets.csv`.
 - **Models:** 8 — ESMFold, OmegaFold, Boltz-2, Chai-1, ColabFold, OpenFold, Protenix, AlphaFold2 (af2).
 - **Metrics:** lDDT-Cα (primary), TM-score (USalign), GDT_TS (0–1 and %), Cα-RMSD.
-- **Carbon accounting:** CodeCarbon offline world-average (475 g CO₂e/kWh, `country=WORLD`). MSA build and inference are tracked as separate CodeCarbon stages where applicable.
+- **Carbon accounting:** [Protocol v1](protocol/PROTOCOL.md): CodeCarbon **3.2.3** in every environment, `tracking_mode=process`, `country_iso_code=KOR` (Korea's grid, as in the other Carbon4Science tasks), with the world average (475 g CO₂e/kWh) also reported from the same energy; Intel RAPL readable. Runtime and carbon are recorded at every step: MMseqs2 MSA → AF2 MSA/features → inference. Replicates before protocol v1 mixed CodeCarbon 2.2.2 and 3.2.7, ran in machine mode and, in reps 1–4, without RAPL; see [CodeCarbon version](#codecarbon-version).
 - **Deliverable:** `results/2026-06-06-combine-8models/` — self-contained folder with 360 predicted structures (45 targets × 8 models), reference structures, scores, and metadata.
 
 ## Results
@@ -69,9 +69,73 @@ Whole-benchmark cost with the shared MSA counted once (`benchmark_incremental_*`
 
 Three caveats on the cost figures:
 
-- **AF2's MSA search is the single largest cost item:** 19.81 ± 0.02 h, 3,883 ± 52 Wh and 1,844 ± 25 g CO₂ per replicate (n=3); it takes longer than all other models' inference combined. Until 2026-11-04 replicates 2 and 3 reused replicate 1's `features.pkl`, so this was a single measurement; both were re-run with a full search. In all three replicates HHblits on full BFD failed for T1185s1/T1185s2, which used the `full_dbs_query_only_bfd` fallback. Unlike the MMseqs2 A3M, AF2's MSAs are not byte-identical across replicates (HHblits returns a few sequences more or fewer, e.g. 4,249 vs 4,254 for T1112), which is one reason af2's accuracy varies between replicates.
-- **Energy/CO₂ error bars are inflated by rep1.** rep2 and rep3 agree to within ~1% on energy, while rep1 is a systematic outlier in both directions by model group (~30–58% higher for the shared-MSA consumers, 14–20% lower for the MSA-free ones) even where runtime is nearly identical. This looks like a measurement/attribution difference in rep1, not run-to-run variance. Runtime is unaffected; prefer rep2+rep3 for energy until rep1's provenance is checked.
+- **AF2's MSA search is the single largest cost item:** 19.81 ± 0.02 h, 3,883 ± 52 Wh and 1,844 ± 25 g CO₂ per replicate (n=3); it takes longer than all other models' inference combined. Until 2026-11-04 replicates 2 and 3 reused replicate 1's `features.pkl`, so this was a single measurement; both were re-run with a full search. In every replicate HHblits on BFD/UniRef30 fails for T1185s1/T1185s2, which use the `full_dbs_query_only_bfd` fallback; see [Known limitation: T1185s1/T1185s2](#known-limitation-t1185s1t1185s2). Unlike the MMseqs2 A3M, AF2's MSAs are not byte-identical across replicates (HHblits returns a few sequences more or fewer, e.g. 4,249 vs 4,254 for T1112), which is one reason af2's accuracy varies between replicates.
+- **Energy/CO₂ error bars are inflated by rep1, which should be excluded from energy figures.** rep2 and rep3 agree to within ~1% on energy, while rep1 is a systematic outlier in both directions by model group (~30–58% higher for the shared-MSA consumers, 14–20% lower for the MSA-free ones). rep1 ran seven of eight models under a different CodeCarbon version, which uses a different CPU estimate (see [How energy is measured](#how-energy-is-measured)). Its GPU energy is also ~2× that of rep2/rep3 even for colabfold, which ran under the same CodeCarbon version in every replicate. That remains unexplained: rep1 had no idle check and no per-GPU log, so other work on the machine, or a different GPU selection, cannot be ruled out. rep1's inference runtime is also 12–26% longer for chai1, esmfold, omegafold and openfold, so it is not a clean runtime replicate either; its accuracy is unaffected.
 - Runtime reproducibility is ~2% CV for the MSA-dominated models. The higher CV for the MSA-free models (chai1 18%, esmfold 13%) reflects their small totals, not instability.
+
+#### How energy is measured
+
+Checked on 2026-12-14, after a reboot made the Intel RAPL energy counters root-only and CodeCarbon visibly fell back to an estimate. The counters had never been readable before: every replicate up to rep4 ran with them root-only. What each CodeCarbon column actually is on this machine:
+
+| Column | Source | Measured? |
+|---|---|---|
+| GPU energy | NVML (NVIDIA driver) | **Yes**, but which GPUs it covers depends on the CodeCarbon version. v3.2.7 (colabfold, and the shared MSA build, in every replicate) follows `CUDA_VISIBLE_DEVICES` and measures GPU 1 alone. v2.2.2 (the other models in reps 2–4, and af2 in every replicate) ignores it and sums all three GPUs, including the idle draw of the two the benchmark does not use: ~15 W in rep4 after GPU 0 was replaced by an RTX A4500, ~39 W during the October AF2 searches. In those rows this adds 0.015–0.04 kWh per hour of stage time, depending on the period. |
+| CPU energy, reps 1–4 | CodeCarbon estimate. v2.2.2 (most models in reps 2–4): constant 42.5 W. v3.2.7 (colabfold in all reps, most models in rep1): 165 W × (0.1 + 0.9 × load³), floor 16.5 W | **No.** For the shared MSA build the estimate is ~8 W average, where RAPL measures ~44–53 W. |
+| CPU energy, MSA-only reps (rep5, rep6) | Intel RAPL package domain | **Yes** |
+| RAM energy | CodeCarbon's fixed 70 W estimate, in every run | **No.** RAPL measures ~12 W of DRAM draw on this machine. |
+
+Consequences:
+
+- **GPU energy is the only figure measured in every replicate** and is the one to use for comparing models, once the idle draw of GPUs 0 and 2 is removed from the v2.2.2 rows. For rep4 this can be done from the per-GPU log (`results/run_rep4.machine_load.csv`); reps 2–3 have no per-GPU log, so that correction would have to be estimated. Total energy and CO₂ include CPU and RAM estimates, so they depend on which CodeCarbon version a stage ran under; treat them as estimates.
+- The shared ColabFold/MMseqs2 MSA build is CPU-bound, so its estimated cost is the least reliable. It is being re-measured in MSA-only replicates (`scripts/run_msa_only_reps.sh`, rep5 and rep6, 2026-12-14) with RAPL readable. Alongside CodeCarbon, `scripts/log_rapl.sh` records RAPL package and DRAM power and `scripts/log_gpu_power.sh` records power for each GPU, so the MSA figure can use GPU 1 alone. `scripts/06_summarize_across_reps.py --msa-only-dirs … --rapl-log … --gpu-power-log …` reports these measurements in their own table.
+- The rep1 energy anomaly is explained by this: rep1 ran most models under CodeCarbon 3.2.7 (CPU-load estimate) where reps 2–4 used 2.2.2 (constant 42.5 W), which is why rep1's CPU energy is 3–4× lower. Its higher GPU energy is not explained by this and remains unexplained (no idle check, no per-GPU log in rep1).
+- AF2's ~10% lower energy in rep4 at the same runtime comes from the replacement of GPU 0, which lowered the idle draw of the unused cards: AF2's CPU-only MSA stage drew 58 W of GPU power in reps 2–3 and 37 W in rep4. It is not a change in AF2 itself.
+- To make RAPL readable after a reboot (it resets every boot): `sudo chmod o+r /sys/class/powercap/intel-rapl:*/energy_uj`. Both launch scripts refuse to start if the counters are unreadable. Note that readable RAPL counters are a known side channel (the "Platypus" attack), which is why they are root-only by default.
+
+#### Protocol v1 results (CodeCarbon 3.2.3)
+
+Round 1 (`rep1`, 2026-12-15 to 2026-12-17) of [protocol v1](protocol/PROTOCOL.md) is recorded under `results/protocol_v1/`, in the same format as the replicates above. Rounds 2 and 3 will be added the same way.
+
+| Path | Content |
+|---|---|
+| `results/protocol_v1/rep1/03_inference/20261216_202908_combine-9models-gpu_rep1/` | per-model JSONs, `manifest_used.csv`, `metadata/` (9 models) |
+| `results/protocol_v1/rep1/03_inference/20261216_202908_combine-8models-gpu_rep1/` | the same for the 8 original models |
+| `results/protocol_v1/replicate_summary_9models/` | cross-replicate tables from `scripts/06_summarize_across_reps.py` (n=1 so far) |
+| `results/protocol_v1/rep1/summary/` | per-step and per-model cost from `protocol/04_summarize.py`, with CO₂ for Korea's grid and the world average |
+| `results/protocol_v1/rep1/{01_msa_mmseqs2,02_msa_af2}/` | per-target runtimes of the two MSA steps |
+| `results/protocol_v1/rep1/{config.env,git_commit.txt,git_uncommitted.txt,step_times.csv}` | settings, code version and per-step wall time of the round |
+
+All 495 CodeCarbon stages are 3.2.3, `tracking_mode=process`, `country_iso_code=KOR`. In the `replicate_summary_9models` tables, `co2` columns are therefore Korea's grid, not the world average used for the replicates above.
+
+**Known glitch, not yet corrected:** 7 of the 135 AF2-environment stages (step-2 MSA build for T1299; `af2` inference for T1104, T1114s2, T1145, T1159, T1272s9; `af2_mmseqs2` inference for T1137s7) report exactly one RAPL counter range (0.0729 kWh) too much CPU energy. The independent RAPL log recorded alongside the round confirms this. The values here are CodeCarbon's raw readout; the cause is being investigated.
+
+#### Known limitation: T1185s1/T1185s2
+
+**AF2's BFD/UniRef30 HHblits search cannot be run for T1185s1 and T1185s2 on our database set.** HHblits (hh-suite 3.3.0, from the `openfold` env) completes the search and then aborts while merging hits into the MSA:
+
+```
+ERROR: Error in .../hhalignment.cpp:3539: MergeMasterSlave:
+       did not find 494 match states in sequence 1 of UniRef100_Q0F0S0
+```
+
+Both targets (two domains of the same CASP15 protein; its third domain in the set, T1185s4, is unaffected) hit the same database entry, UniRef100_Q0F0S0, whose stored alignment is inconsistent with its profile in UniRef30_2021_03 (AlphaFold2's standard release). The failure is deterministic: it happens after ~20 min at the same point in every replicate and every protocol round, and no other target is affected. We deliberately keep this database release and do not patch it, so all runs use identical inputs.
+
+For these two targets af2 therefore runs with `AF2_DB_PRESET=full_dbs_query_only_bfd`: the UniRef90 and MGnify (jackhmmer) and pdb70 template (HHsearch) searches run as normal, and the BFD/UniRef30 MSA is replaced by the query sequence alone. The run is tagged `msa_mode=official_af2_full_dbs_query_only_bfd_fallback`. Their af2 MSAs are therefore shallower than a full search would give, which may lower af2's accuracy on them. The failed ~20 min attempt is kept in the logs (`02_msa_af2/logs/<target>_full_dbs.log`, rc=1 in `feature_runtimes.csv`) but not counted in runtime or energy. Models using the shared MMseqs2 MSA are unaffected.
+
+#### CodeCarbon version
+
+**Cost figures come from [protocol v1](protocol/PROTOCOL.md)** (from 2026-12-15): CodeCarbon 3.2.3 in every environment that hosts a tracker (`folding-benchmark`, which wraps all models except colabfold; `af2`, which wraps AF2's split pipeline; and `colabfold`), `tracking_mode=process`, `country_iso_code=KOR`, `measure_power_secs=1`. This matches the other Carbon4Science tasks (Retro, Forward, MLIP). The world-average figure (475 g CO₂e/kWh) is computed from the same energy. Each round runs, serially on GPU 1: (1) the shared ColabFold/MMseqs2 MSA for all targets, (2) AF2's full-database MSA and feature build, (3) inference for all nine models consuming those MSAs, and (4) a summary. Every step checks the CodeCarbon version, RAPL readability and that the GPUs are idle before it starts. Environment package lists from before each CodeCarbon change are in `results/env_snapshots/`.
+
+In process mode with RAPL readable, CodeCarbon 3.2.3 still reports CPU energy for the whole package (RAPL cannot be split by process); RAM is estimated from the resident memory of the tracked process and its children, and GPU energy is NVML for GPU 1.
+
+| Runs | CodeCarbon | Mode | CPU energy | GPU energy covers |
+|---|---|---|---|---|
+| rep1 (2026-06) | 3.2.7, except af2 on 2.2.2 | machine | estimated | GPU 1 (3.2.7 rows) / all three GPUs (2.2.2 rows) |
+| reps 2–4 (2026-08 to 2026-12) | 2.2.2, except colabfold and the shared MSA build on 3.2.7 | machine | estimated | all three GPUs (2.2.2 rows) / GPU 1 (3.2.7 rows) |
+| MSA-only rep5, rep6 (2026-12-14/15) | 3.2.7 | machine | RAPL | GPU 1 |
+| protocol v1 rounds (from 2026-12-15) | 3.2.3 | process | RAPL | GPU 1 |
+
+The version matters: for the same inference work, 2.2.2 recorded 40–60% more total energy than 3.2.7, mostly through its fixed RAM estimate (94 W vs ~35 W) and its constant 42.5 W CPU. Figures from different versions or modes are therefore not averaged together, and pre-protocol replicates (reps 1–6) are not mixed with protocol v1 rounds. Reps 1–4 remain valid for accuracy and runtime.
 
 #### Energy by device (n=3)
 
@@ -95,7 +159,7 @@ Three stages are measured: `inference` (all 9 models), `msa_build` (colabfold's 
 
 **Wall time here is CodeCarbon's own stage timer, independent of the manifest runtime columns**, so the two cross-check each other. With the shared MSA charged on, all five shared-MSA models agree with their manifest totals to within 0.6% (colabfold 8.31 vs 8.36 h; af2_mmseqs2 8.22 vs 8.27; protenix 7.67 vs 7.72; openfold 7.38 vs 7.43; boltz2 7.32 vs 7.38), as do the MSA-free models (chai1 1.65 vs 1.67; omegafold 1.40 vs 1.42; esmfold 0.76 vs 0.78).
 
-**This identifies the rep1 energy anomaly as a CodeCarbon attribution difference, not machine variance.** Comparing the `inference` stage alone across reps, rep1's CPU energy is 3–4× lower for most models (boltz2 0.0075 vs 0.0337/0.0339 kWh; esmfold 0.0087 vs 0.0300/0.0302; openfold 0.0081 vs 0.0350/0.0353) at nearly identical wall-clock, and rep1 assigns a correspondingly higher share of energy to the GPU. colabfold's `msa_build` CPU energy is the one figure stable across all three reps (0.0527 / 0.0517 / 0.0550 kWh). So rep1's CPU tracking under-measured. **Prefer rep2+rep3 for any energy or CO₂ figure**; runtime and accuracy are unaffected.
+**rep1's CPU energy is a different estimate, not a different machine state.** Comparing the `inference` stage alone across reps, rep1's CPU energy is 3–4× lower for most models (boltz2 0.0075 vs 0.0337/0.0339 kWh; esmfold 0.0087 vs 0.0300/0.0302; openfold 0.0081 vs 0.0350/0.0353) at nearly identical wall-clock. Those models ran under CodeCarbon 3.2.7 in rep1 (CPU-load estimate, floor 16.5 W) and 2.2.2 in rep2/rep3 (constant 42.5 W). colabfold's `msa_build` CPU energy is the one figure stable across all three reps (0.0527 / 0.0517 / 0.0550 kWh) because it ran under 3.2.7 in every replicate. None of these CPU figures is measured; see [How energy is measured](#how-energy-is-measured). **Exclude rep1 from energy and CO₂ figures**; its accuracy is unaffected.
 
 ### Superseded: single-run results (2026-06-06)
 

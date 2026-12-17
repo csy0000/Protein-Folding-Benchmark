@@ -13,6 +13,14 @@ WORLD_AVERAGE_CARBON_INTENSITY_G_PER_KWH = 475.0
 WORLD_AVERAGE_INTENSITY_SOURCE = "configurable_default_world_average"
 WORLD_AVERAGE_FALLBACK_COUNTRY = "USA"
 
+# Protocol overrides (protocol/PROTOCOL.md). Unset = the historical behaviour.
+#   PFB_CARBON_COUNTRY        ISO code passed to CodeCarbon instead of the caller's
+#                             (e.g. KOR); the CSV keeps CodeCarbon's own country emissions.
+#                             World-average CO2 is derived afterwards as energy x 475 g/kWh.
+#   PFB_CARBON_TRACKING_MODE  "process" or "machine" (CodeCarbon's default is machine).
+PROTOCOL_COUNTRY_ENV = "PFB_CARBON_COUNTRY"
+PROTOCOL_TRACKING_MODE_ENV = "PFB_CARBON_TRACKING_MODE"
+
 
 CARBON_METADATA_COLUMNS = [
     "carbon_tracking_enabled",
@@ -92,6 +100,9 @@ class CarbonRunTracker:
     run_label: str
 
     def __post_init__(self) -> None:
+        if os.environ.get(PROTOCOL_COUNTRY_ENV):
+            self.country_iso_code = os.environ[PROTOCOL_COUNTRY_ENV]
+        self.tracking_mode = os.environ.get(PROTOCOL_TRACKING_MODE_ENV, "")
         self.output_dir = Path(self.output_dir)
         self.output_file = f"{safe_label(self.run_label)}_emissions.csv"
         self.output_path = self.output_dir / self.output_file
@@ -111,7 +122,9 @@ class CarbonRunTracker:
         try:
             from codecarbon import OfflineEmissionsTracker
 
+            extra = {"tracking_mode": self.tracking_mode} if self.tracking_mode else {}
             self._tracker = OfflineEmissionsTracker(
+                **extra,
                 country_iso_code=self._tracker_country_iso_code,
                 output_dir=str(self.output_dir),
                 output_file=self.output_file,
