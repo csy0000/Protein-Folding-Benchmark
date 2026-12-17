@@ -27,7 +27,7 @@ RAPL glitch corrections (whole counter ranges removed, see rapl_corrections.csv)
 | 3_inference | colabfold | 45 | 1.69 | 0.121 | 0.126 | 0.016 | 0.263 | 113.2 | 124.9 |
 | 3_inference | esmfold | 45 | 0.71 | 0.057 | 0.062 | 0.008 | 0.126 | 54.3 | 59.9 |
 | 3_inference | omegafold | 45 | 1.33 | 0.082 | 0.262 | 0.013 | 0.357 | 153.9 | 169.7 |
-| 3_inference | openfold | 45 | 0.80 | 0.054 | 0.152 | 0.008 | 0.214 | 92.2 | 101.7 |
+| 3_inference | openfold | 45 | 0.84 | 0.061 | 0.153 | 0.008 | 0.222 | 95.6 | 105.5 |
 | 3_inference | protenix | 45 | 1.07 | 0.067 | 0.057 | 0.010 | 0.135 | 58.0 | 64.0 |
 
 Wall time: steps 1-2 from the step's own clock, step 3 from CodeCarbon's stage timer. Energy and CO2 are after the RAPL glitch correction.
@@ -39,7 +39,7 @@ Wall time: steps 1-2 from the step's own clock, step 3 from CodeCarbon's stage t
 | af2 | step2 AF2 | 1.73 | 22.09 | 2.799 | 1205.3 | 1329.7 |
 | af2_mmseqs2 | step1 MMseqs2 | 1.73 | 12.09 | 1.427 | 614.3 | 677.6 |
 | colabfold | step1 MMseqs2 | 1.69 | 12.05 | 1.350 | 581.1 | 641.1 |
-| openfold | step1 MMseqs2 | 0.80 | 11.17 | 1.301 | 560.1 | 617.8 |
+| openfold | step1 MMseqs2 | 0.84 | 11.21 | 1.309 | 563.5 | 621.7 |
 | boltz2 | step1 MMseqs2 | 0.74 | 11.10 | 1.226 | 528.0 | 582.4 |
 | protenix | step1 MMseqs2 | 1.07 | 11.43 | 1.221 | 525.9 | 580.1 |
 | chai1 | none | 1.47 | 1.47 | 0.330 | 142.1 | 156.8 |

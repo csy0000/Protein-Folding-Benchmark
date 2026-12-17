@@ -27,3 +27,13 @@ reproduction_output/
 
 # precomputed-MSA package build output (published as a release asset, not in git)
 dist/
+
+# Raw prediction artefacts under results/: huge and regenerable. Only the JSON
+# deliverables, manifests and summaries of a protocol round are tracked.
+# (A `git add -A results/` once swept 14k files, incl. >100 MB AF2 pickles.)
+results/**/*.pkl
+results/**/*.npz
+results/**/*.a3m
+results/**/*.sto
+results/**/predictions/
+results/**/_superseded/

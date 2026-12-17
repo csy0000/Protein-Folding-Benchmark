@@ -18,17 +18,17 @@ Per-model cost is *attributed* cost: correct for comparing models to each other,
 | af2_mmseqs2 | 1 | reuser | 12.14 | 1.75 | 1.4266 | 614.3 |  |
 | colabfold | 1 | builder | 12.10 | 1.71 | 1.3496 | 581.1 |  |
 | protenix | 1 | reuser | 11.48 | 1.09 | 1.2213 | 525.9 |  |
-| openfold | 1 | reuser | 11.22 | 0.82 | 1.3007 | 560.1 |  |
 | boltz2 | 1 | reuser | 11.15 | 0.76 | 1.2262 | 528.0 |  |
 | chai1 | 1 | none | 1.49 | 1.49 | 0.3300 | 142.1 |  |
 | omegafold | 1 | none | 1.35 | 1.35 | 0.3573 | 153.9 |  |
+| openfold | 1 | reuser | 0.86 | 0.86 | 0.2221 | 95.6 |  |
 | esmfold | 1 | none | 0.73 | 0.73 | 0.1262 | 54.3 |  |
 
 ## Whole-benchmark cost per replicate (shared MSA counted once)
 
 | rep | inference (h) | MSA dedup (h) | incremental total (h) | naive sum (h) | overcount (h) | CO2 incremental (g) |
 | --- | --- | --- | --- | --- | --- | --- |
-| rep1 | 11.429 | 30.780 | 42.209 | 83.795 | 41.586 | 2493.3 |
+| rep1 | 11.468 | 30.780 | 42.248 | 73.437 | 31.189 | 2496.7 |
 
 ## Energy by device (CPU / GPU / RAM)
 
@@ -38,7 +38,7 @@ From the per-(target, model, stage) CodeCarbon CSVs -- the only device-resolved 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | af2 | 1 | 0.5581 | 265.1 | 1.8259 | 0.4154 | 2.7993 | 19.9 | 22.09 |
 | af2_mmseqs2 | 1 | 0.4359 | 207.1 | 0.6203 | 0.3704 | 1.4266 | 30.6 | 12.09 |
-| openfold | 1 | 0.4079 | 193.8 | 0.5594 | 0.3334 | 1.3007 | 31.4 | 11.17 |
+| openfold | 1 | 0.4094 | 194.5 | 0.5656 | 0.3338 | 1.3088 | 31.3 | 11.21 |
 | colabfold | 1 | 0.3822 | 181.5 | 0.6259 | 0.3415 | 1.3496 | 28.3 | 12.05 |
 | boltz2 | 1 | 0.3420 | 162.4 | 0.5515 | 0.3327 | 1.2262 | 27.9 | 11.10 |
 | protenix | 1 | 0.3130 | 148.7 | 0.5724 | 0.3359 | 1.2213 | 25.6 | 11.43 |

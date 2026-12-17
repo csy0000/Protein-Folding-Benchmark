@@ -84,7 +84,7 @@ Default MSA resources:
 
 - `OPENFOLD_REPO`: defaults to `models/openfold`.
 - `OPENFOLD_PARAMS_DIR`: defaults to `weights/colabfold/params`.
-- `OPENFOLD_PARAM_PATH`: defaults to `weights/colabfold/params/params_model_1.npz`.
+- `OPENFOLD_PARAM_PATH`: defaults to `weights/colabfold/params/params_model_1.npz` (AlphaFold2 weights). The benchmark overrides it in `protocol/config.env` to OpenFold's own `weights/openfold_params/finetuning_ptm_2.pt`, with `OPENFOLD_CONFIG_PRESET=model_1_ptm`. A `.pt` checkpoint is passed to OpenFold as `--openfold_checkpoint_path`, a `.npz` as `--jax_param_path`.
 - `OPENFOLD_DATA_DIR`: defaults to `work/openfold_inputs`.
 - `OPENFOLD_TEMPLATE_MMCIF_DIR`: defaults to `$OPENFOLD_DATA_DIR/pdb_mmcif/mmcif_files`.
 - `OPENFOLD_MODE`: defaults to `msa`.

@@ -12,6 +12,10 @@ C8=$I/${TS}_combine-8models-gpu_rep1; C9=$I/${TS}_combine-9models-gpu_rep1
 MM=$I/${TS}_af2_mmseqs2_rep1; MMF=$I/${TS}_af2_mmseqs2_features_rep1
 for d in "$CF" "$MF" "$AF" "$C8" "$C9" "$MM" "$MMF"; do [[ -d "$d" ]] || { log "missing $d"; exit 1; }; done
 preflight || exit 1
+# The tracker runs in whatever env the shell has active (03_inference.sh does the same):
+# without this, the outer python is base miniforge, whose CodeCarbon is 3.2.7, not 3.2.3.
+source "$(conda info --base)/etc/profile.d/conda.sh"; conda activate folding-benchmark
+log "tracker env: $CONDA_DEFAULT_ENV codecarbon $(python -c 'import codecarbon;print(codecarbon.__version__)' 2>/dev/null)"
 # Extend the round's RAPL log so protocol/04_summarize.py can glitch-check the new stages too.
 tmp_rapl="$(mktemp)"; bash scripts/log_rapl.sh "$tmp_rapl" "^$$\$" 5 & rapl_pid=$!
 trap 'kill $rapl_pid 2>/dev/null' EXIT
@@ -41,7 +45,9 @@ python scripts/combine_8model_predictions.py --dest "$C8" --msa-free-dir "$MF" \
 python scripts/fix_boltz2_shared_msa_attribution.py --run-dir "$C8" || exit 1
 conda run -n folding-benchmark python scripts/score_combined_8models.py --run-dir "$C8" --match-mode sequence || exit 1
 status "rep1: rebuild the 9-model folder"
-mv "$C9" "${C9}.before_openfold_weights"
+# Keep the old folder outside 03_inference: protocol/04_summarize.py globs
+# *_combine-9models-gpu_* there and aborts if it matches more than one.
+mkdir -p "$R/_superseded"; mv "$C9" "$R/_superseded/combine-9models-gpu_rep1_$(date +%H%M%S)"
 python scripts/add_af2_mmseqs2_to_combine.py --src "$C8" --af2-mmseqs2-run "$MM" \
   --features-root "$MMF" --dest "$C9" || { log "9-model rebuild FAILED"; exit 1; }
 python scripts/fix_boltz2_shared_msa_attribution.py --run-dir "$C9" --model af2_mmseqs2 || exit 1

@@ -1,7 +1,7 @@
 {
   "model": "af2",
   "benchmark": "casp15_casp16_unique_lt1000_combined_8models",
-  "exported_at_utc": "2026-12-17T05:25:52Z",
+  "exported_at_utc": "2026-12-17T14:51:20Z",
   "source_folder": "results/protocol_v1/rep1/03_inference/20261216_202908_combine-8models-gpu_rep1",
   "match_mode": "sequence",
   "n_targets": 45,

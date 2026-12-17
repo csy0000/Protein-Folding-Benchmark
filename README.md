@@ -19,9 +19,9 @@ Local benchmark harness for protein structure prediction. Runs 9 predictors on 4
 | Model | Mean lDDT-Cα | Mean TM-score | Mean GDT_TS (%) | Mean Cα-RMSD (Å) | MSA |
 |---|---:|---:|---:|---:|---|
 | colabfold | 0.8761 | 0.7685 | 70.94 | 11.961 | ColabFold/MMseqs2 |
-| openfold | 0.8749 | 0.7665 | 71.17 | 12.181 | ColabFold/MMseqs2 (shared) |
 | af2_mmseqs2 | 0.8735 | 0.7671 | 71.18 | 11.865 | ColabFold/MMseqs2 (shared), no templates |
 | protenix | 0.8704 | 0.7456 | 69.45 | 15.579 | ColabFold/MMseqs2 (shared) |
+| openfold | 0.8636 | 0.7561 | 69.75 | 14.832 | ColabFold/MMseqs2 (shared) |
 | af2 | 0.8634 | 0.7586 | 69.72 | 11.240 | Official AF2 DBs |
 | boltz2 | 0.8621 | 0.7254 | 68.01 | 17.700 | ColabFold/MMseqs2 (shared) |
 | esmfold | 0.8101 | 0.7042 | 64.08 | 15.397 | None (language model) |
@@ -49,8 +49,8 @@ Each round runs, serially on GPU 1 with the other GPUs idle, four steps; every s
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 1. MMseqs2 MSA (45 targets) | 10.40 | 0.505 | 0.256 | 0.326 | 1.087 | 468 | 516 |
 | 2. AF2 MSA build (45 targets) | 20.47 | 1.711 | 0.378 | 0.371 | 2.459 | 1059 | 1168 |
-| 3. Inference (9 models × 45 targets) | 11.43 | 0.748 | 1.331 | 0.165 | 2.245 | 967 | 1066 |
-| **Round total** | **42.3** | | | | **5.791** | **2493** | **2751** |
+| 3. Inference (9 models × 45 targets) | 11.29 | 0.754 | 1.333 | 0.166 | 2.253 | 970 | 1070 |
+| **Round total** | **42.2** | | | | **5.799** | **2497** | **2754** |
 
 Wall time for steps 1–2 is the step's own clock (including per-target overhead; failed T1185 attempts excluded); for step 3 it is the sum of the per-model inference runtimes in the prediction manifest. Per-model and per-target rows: `results/protocol_v1/rep1/summary/`. All energy and CO₂ figures in this README are after the [RAPL glitch correction](#known-issue-rapl-counter-glitch-in-the-af2-environment) (8 AF2 stages, 0.5825 kWh removed in total).
 
@@ -60,17 +60,17 @@ Attributed per-model cost: correct for comparing models to each other, but **not
 
 | Model | Total runtime (h) | Inference runtime (h) | Energy (kWh) | CO₂ KOR (g) | CO₂ world (g) |
 |---|---:|---:|---:|---:|---:|
-| af2 | 22.13 | 1.74 | 2.799 | 1205 | 1330 |
-| af2_mmseqs2 | 12.14 | 1.75 | 1.427 | 614 | 678 |
-| colabfold | 12.10 | 1.71 | 1.350 | 581 | 641 |
-| protenix | 11.48 | 1.09 | 1.221 | 526 | 580 |
-| openfold | 11.22 | 0.82 | 1.301 | 560 | 618 |
-| boltz2 | 11.15 | 0.76 | 1.226 | 528 | 582 |
-| chai1 | 1.49 | 1.49 | 0.330 | 142 | 157 |
-| omegafold | 1.35 | 1.35 | 0.357 | 154 | 170 |
-| esmfold | 0.73 | 0.73 | 0.126 | 54 | 60 |
+| af2 | 22.09 | 1.73 | 2.799 | 1205 | 1330 |
+| af2_mmseqs2 | 12.09 | 1.73 | 1.427 | 614 | 678 |
+| colabfold | 12.05 | 1.69 | 1.350 | 581 | 641 |
+| protenix | 11.43 | 1.07 | 1.221 | 526 | 580 |
+| openfold | 11.21 | 0.84 | 1.309 | 563 | 622 |
+| boltz2 | 11.10 | 0.74 | 1.226 | 528 | 582 |
+| chai1 | 1.47 | 1.47 | 0.330 | 142 | 157 |
+| omegafold | 1.33 | 1.33 | 0.357 | 154 | 170 |
+| esmfold | 0.71 | 0.71 | 0.126 | 54 | 60 |
 
-Whole-benchmark cost with each MSA counted once (`benchmark_incremental_*`): **42.2 h, 5.79 kWh, 2,493 g CO₂ (KOR) / 2,751 g (world)** per round. Almost half of the runtime is AF2's own MSA search (20.5 h), a quarter the shared MMseqs2 search (10.4 h).
+Whole-benchmark cost with each MSA counted once (`benchmark_incremental_*`): **42.2 h, 5.80 kWh, 2,497 g CO₂ (KOR) / 2,754 g (world)** per round. Almost half of the runtime is AF2's own MSA search (20.5 h), a quarter the shared MMseqs2 search (10.4 h).
 
 Without the RAPL glitch correction, af2 would read 3.309 kWh / 1,425 g and af2_mmseqs2 1.499 kWh / 646 g.
 
@@ -93,7 +93,8 @@ Without the RAPL glitch correction, af2 would read 3.309 kWh / 1,425 g and af2_m
 
 - **Cause** (diagnosed with an instrumented re-run, `results/diagnostics/rapl_glitch_20261217/`, not in git): CodeCarbon starts a new measurement thread every second, and its RAPL reader is not thread-safe. In the AF2 runs the tracker runs inside the AF2 Python process, where JAX keeps the CPU busy; the measurement threads then stall (gaps of up to 22 s) and fire several at once. When two update the counter at the same time, one compares an older reading with the newer stored value, takes it for a counter wrap and adds a full range; both threads can then pick up the inflated delta, adding two ranges. The other models and the MMseqs2 step run the tracker in a separate, mostly idle wrapper process and never showed it (0 of 360 stages in round 1).
 - **Correction (round 1):** `protocol/04_summarize.py` integrates the round's independent RAPL log (`rapl.csv`, 5 s samples) over each stage's window. Where CodeCarbon's CPU energy exceeds it by a whole number of ranges (within 0.002 kWh), exactly those ranges are removed; energy and both CO₂ figures follow. In round 1 this applies to **8 of 495 stages**, all in the AF2 environment: the step-2 MSA build of T1137s7 and T1299; `af2` inference of T1104, T1114s2, T1145, T1159 and T1272s9; `af2_mmseqs2` inference of T1137s7 (0.5825 kWh in total). After correction these agree with the RAPL log to within 0.0001 kWh; every other stage already agreed to within 0.0002 kWh. Raw values stay in the CodeCarbon CSVs and in the `*_raw` columns of `summary/per_target.csv`; the list is `results/protocol_v1/rep1/summary/rapl_corrections.csv`, and `scripts/06_summarize_across_reps.py --cpu-corrections rep1=…` applies it to the cross-round tables.
-- **Rounds 2 and 3** track AF2 like every other model, with the CodeCarbon 3.2.3 tracker in a separate wrapper process, so the glitch should not occur; the same check still runs on every round. After round 3, round 1's AF2 parts (step-2 MSA build, `af2` and `af2_mmseqs2` inference) will be re-run the same way so that all three rounds use one method.
+- **Rounds 2 and 3** track AF2 like every other model, with the CodeCarbon 3.2.3 tracker in a separate wrapper process (`scripts/run_af2_tracked.py`, enabled by `AF2_EXTERNAL_TRACKER=1`). This was tested before round 2 (`results/diagnostics/external_tracker_20261217/`, not in git): the same instrumentation that made the glitch hit 2 of 2 in-process MSA builds produced **0 glitches in 8 runs** (3 MSA builds, 5 `af2_mmseqs2` inferences), with CPU power back to a plausible 69–75 W instead of 2,337–2,489 W. The cause is gone rather than merely absent: across 3,949 readings there were **zero** out-of-order updates and the scheduler fired exactly once per second (1,226 readings in 1,226 s), against stalls of up to 22 s in-process. Exactly one CodeCarbon file per stage confirms AF2's own tracker is suppressed. The glitch check still runs on every round. After round 3, round 1's AF2 parts (step-2 MSA build, `af2` and `af2_mmseqs2` inference) will be re-run the same way so that all three rounds use one method.
+- **The CodeCarbon defect itself is unfixed** (`codecarbon/core/rapl.py`, `RAPLFile.delta` is an unlocked read-modify-write). Any tracker running in-process inside a busy workload remains exposed to it.
 
 #### Known limitation: T1185s1/T1185s2
 
@@ -118,7 +119,7 @@ CPU / GPU / RAM energy from the per-(target, model, stage) CodeCarbon CSVs, summ
 | af2 | 1.8259 | 0.5581 | 0.4154 | 2.7993 | 19.9 | 22.09 |
 | af2_mmseqs2 | 0.6203 | 0.4359 | 0.3704 | 1.4266 | 30.6 | 12.09 |
 | colabfold | 0.6259 | 0.3822 | 0.3415 | 1.3496 | 28.3 | 12.05 |
-| openfold | 0.5594 | 0.4079 | 0.3334 | 1.3007 | 31.4 | 11.17 |
+| openfold | 0.5656 | 0.4094 | 0.3338 | 1.3088 | 31.3 | 11.21 |
 | boltz2 | 0.5515 | 0.3420 | 0.3327 | 1.2262 | 27.9 | 11.10 |
 | protenix | 0.5724 | 0.3130 | 0.3359 | 1.2213 | 25.6 | 11.43 |
 | omegafold | 0.0824 | 0.2620 | 0.0129 | 0.3573 | 73.3 | 1.33 |
@@ -172,7 +173,7 @@ Protein-Folding-Benchmark/
 | Boltz-2 | Passaro et al., 2025, bioRxiv | [`10.1101/2025.06.14.659707`](https://doi.org/10.1101/2025.06.14.659707) | [`jwohlwend/boltz`](https://github.com/jwohlwend/boltz) | 521 M | None — explicit no-MSA mode |
 | Chai-1 | Boitreaud et al., 2024, bioRxiv | [`10.1101/2024.10.10.615955`](https://doi.org/10.1101/2024.10.10.615955) | [`chaidiscovery/chai-lab`](https://github.com/chaidiscovery/chai-lab) | 3.15 B (2.84 B ESM-2 + 316 M) | None — native embedding without MSA |
 | ColabFold | Mirdita et al., 2022, *Nat. Methods* | [`10.1038/s41592-022-01488-1`](https://doi.org/10.1038/s41592-022-01488-1) | [`sokrypton/ColabFold`](https://github.com/sokrypton/ColabFold) | 93.2 M | Yes — local ColabFold/MMseqs2 (`mmseqs2_uniref_env`) |
-| OpenFold | Ahdritz et al., 2024, *Nat. Methods* | [`10.1038/s41592-024-02272-z`](https://doi.org/10.1038/s41592-024-02272-z) | [`aqlaboratory/openfold`](https://github.com/aqlaboratory/openfold) | 93.2 M (AF2 weights) | Yes — shared ColabFold/MMseqs2 A3M from colabfold run. **Note:** this benchmark uses AlphaFold2 `params_model_1.npz` weights through the OpenFold inference engine (not OpenFold's own retrained weights). |
+| OpenFold | Ahdritz et al., 2024, *Nat. Methods* | [`10.1038/s41592-024-02272-z`](https://doi.org/10.1038/s41592-024-02272-z) | [`aqlaboratory/openfold`](https://github.com/aqlaboratory/openfold) | 93.2 M | Yes — shared ColabFold/MMseqs2 A3M from colabfold run. Uses OpenFold's own released weights, `finetuning_ptm_2.pt` (`model_1_ptm` preset), the highest-scoring checkpoint of that release (validation lDDT-Cα 0.9097). Round 1 was re-run with them on 2026-12-17; before that this row used AlphaFold2's `params_model_1.npz`. |
 | Protenix | Zhang et al., 2026, bioRxiv | [`10.64898/2026.02.05.703733`](https://doi.org/10.64898/2026.02.05.703733) | [`bytedance/Protenix`](https://github.com/bytedance/Protenix) | 368 M | Yes — shared ColabFold/MMseqs2 A3M converted to paired/unpaired Protenix format |
 | AlphaFold2 (af2) | Jumper et al., 2021, *Nature* | [`10.1038/s41586-021-03819-2`](https://doi.org/10.1038/s41586-021-03819-2) | [`google-deepmind/alphafold`](https://github.com/google-deepmind/alphafold) | 93.2 M | Yes — official AlphaFold2 full database search + JAX inference, split into separate MSA-feature and inference CodeCarbon stages |
 | AlphaFold2 (af2_mmseqs2) | Jumper et al., 2021, *Nature* | [`10.1038/s41586-021-03819-2`](https://doi.org/10.1038/s41586-021-03819-2) | [`google-deepmind/alphafold`](https://github.com/google-deepmind/alphafold) | 93.2 M | Yes — official AlphaFold2 code and `params_model_1` on the shared ColabFold/MMseqs2 A3M, no templates |
@@ -237,13 +238,13 @@ All metrics use **match-mode `sequence`** (Needleman-Wunsch Cα alignment) so th
 
 ## Caveats
 
-1. **OpenFold uses AlphaFold2 weights.** Our OpenFold backend loads `alphafold2/params/params_model_1.npz` (MD5 `e2c73bf2…`) through the OpenFold inference engine — the same weights as the `af2` backend. It does *not* use OpenFold's own retrained weights. This is why OpenFold's accuracy and parameter count (93.2 M) track AlphaFold2 closely, and why both share a training-data PDB cutoff of 2018-04-30.
+1. **OpenFold inference is not reproducible run to run.** Running the same 45 targets three times with the same weights, the same shared A3M and the same GPU gave mean lDDT-Cα 0.8649, 0.8707 and 0.8636: *every* target changed, and the 45-target mean moved by up to 0.007. Two back-to-back runs of one target produce byte-different files, and on sensitive targets the difference grows into a visibly different structure (TM-score 0.88 between two runs of the identical setup). The published round-1 value is one draw from that spread. OpenFold's dynamic chunk-size tuning, which reacts to machine timing, is the likely cause, together with non-deterministic GPU kernels.
 
 2. **Boltz-2 CASP15 leakage.** Boltz-2's training-data PDB cutoff is 2023-06-01, which postdates CASP15. The 33 CASP15 targets (released 2022–2023) may overlap Boltz-2's training data. Interpret Boltz-2's CASP15 target numbers with that caveat. The 12 CASP16 targets (released 2024) are unaffected.
 
-3. **Training-data cutoffs.** All other models have cutoffs that predate CASP15: af2/colabfold/openfold = 2018-04-30; ESMFold = 2020-05-01; Chai-1 = 2021-01-12; Protenix = 2021-09-30. OmegaFold's cutoff is not documented by the authors.
+3. **Training-data cutoffs.** All other models have cutoffs that predate CASP15: af2/colabfold = 2018-04-30; ESMFold = 2020-05-01; Chai-1 = 2021-01-12; Protenix = 2021-09-30. OmegaFold's cutoff is not documented by the authors. OpenFold does not document a cutoff for its released weights; the related [OpenProteinSet paper](https://arxiv.org/abs/2308.05326) from the same group reports a December 2021 PDB cutoff for its AlphaFold2 replication. Either value predates CASP15 (2022) and CASP16 (2024).
 
-4. **n=1.** boltz2, openfold, chai1, protenix, colabfold and af2 are not deterministic across runs (across-replicate std of mean lDDT-Cα up to 0.0018 on `main`). Until rounds 2 and 3 exist, gaps of that size between models in the accuracy table, such as colabfold vs openfold (0.0012), should not be read as a ranking.
+4. **n=1.** boltz2, openfold, chai1, protenix, colabfold and af2 are not deterministic across runs. Until rounds 2 and 3 exist, small gaps between models in the accuracy table should not be read as a ranking — openfold vs af2 (0.0002) is far below the 0.007 spread measured for openfold alone (caveat 1), and protenix vs openfold (0.0068) is about equal to it.
 
 5. **GDT_TS caveat.** GDT_TS requires the external `TMscore` binary. Without it the scoring script falls back to an internal Cα-only approximation, which may differ slightly.
 
