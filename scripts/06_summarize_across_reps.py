@@ -58,7 +58,14 @@ COST_METRICS = [
 # Models expected to differ run-to-run. AF2 draws a random seed that drives MSA
 # subsampling; measured effect is ~0.02 lDDT between seeds, vs ~1e-4 at fixed seed.
 # af2_mmseqs2 is the same AF2 code with the same per-replicate seed.
-DEFAULT_NONDETERMINISTIC = "af2,af2_mmseqs2"
+#
+# The rest were added after protocol v1's three rounds measured them (max per-target
+# lDDT-Ca deviation across rep1-rep3): chai1 0.176, af2 0.154, openfold 0.135,
+# af2_mmseqs2 0.101, boltz2 0.092, protenix 0.045, colabfold 0.007. chai1, boltz2 and
+# protenix are diffusion samplers; openfold also tunes its chunk size from machine
+# timing. Only esmfold and omegafold reproduce bit-identically (0.000, 0/45 targets),
+# so they stay out of this list and a change in them is a real regression.
+DEFAULT_NONDETERMINISTIC = "af2,af2_mmseqs2,boltz2,chai1,colabfold,openfold,protenix"
 
 # Models allowed to change MSA builder/reuser role between reps (deliberate reuse).
 DEFAULT_EXPECT_MSA_REUSE = "af2"
