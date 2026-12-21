@@ -24,7 +24,8 @@ import statistics
 import sys
 from pathlib import Path
 
-MODEL_ORDER = ["colabfold", "openfold", "protenix", "af2", "boltz2", "esmfold", "chai1", "omegafold"]
+MODEL_ORDER = ["colabfold", "af2_mmseqs2", "openfold", "protenix", "af2", "boltz2",
+               "esmfold", "chai1", "omegafold"]
 MSA_LABEL = {
     "colabfold": "ColabFold/MMseqs2",
     "openfold": "ColabFold/MMseqs2 (shared)",

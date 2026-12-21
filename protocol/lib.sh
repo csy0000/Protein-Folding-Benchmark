@@ -7,6 +7,20 @@ load_protocol() {
   REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   cd "$REPO_ROOT"
   set -a; source protocol/config.env; set +a
+  # Machine-specific values only: where the databases and the MMseqs2 binary live, which
+  # GPU to use, where results go. A reproduction on another machine points PROTOCOL_SITE_ENV
+  # at its own file (reproduction/scripts/05_run_replicate.sh writes one). The measurement
+  # settings in config.env -- CodeCarbon version, tracking mode, grid, sampling interval,
+  # AF2 tracker, seeds -- are the protocol and must not be set here.
+  if [[ -n "${PROTOCOL_SITE_ENV:-}" ]]; then
+    [[ -f "$PROTOCOL_SITE_ENV" ]] || { log "ABORT: PROTOCOL_SITE_ENV=${PROTOCOL_SITE_ENV} does not exist"; return 1; }
+    local protected
+    protected="$(grep -oE '^[[:space:]]*(export[[:space:]]+)?(PROTOCOL_VERSION|CODECARBON_VERSION|CODECARBON_ENVS|PFB_CARBON_TRACKING_MODE|PFB_CARBON_COUNTRY|WORLD_INTENSITY_G_PER_KWH|MEASURE_POWER_SECS|AF2_EXTERNAL_TRACKER|AF2_DB_PRESET|OPENFOLD_PARAM_PATH|OPENFOLD_CONFIG_PRESET)=' "$PROTOCOL_SITE_ENV" | sed -E 's/.*[[:space:]]//; s/=$//' | sort -u | tr '\n' ' ')"
+    [[ -z "$protected" ]] || { log "ABORT: ${PROTOCOL_SITE_ENV} sets protocol settings, not just site paths: ${protected}"; \
+                               log "       Those define protocol ${PROTOCOL_VERSION}; change them and the numbers are not comparable."; return 1; }
+    set -a; source "$PROTOCOL_SITE_ENV"; set +a
+    log "site overrides from ${PROTOCOL_SITE_ENV}"
+  fi
   # A smoke test may override the target list; everything else is fixed.
   TARGETS_CSV="${PROTOCOL_TARGETS_OVERRIDE:-$TARGETS_CSV}"
   PROTOCOL_ROOT="${PROTOCOL_ROOT_OVERRIDE:-$PROTOCOL_ROOT}"

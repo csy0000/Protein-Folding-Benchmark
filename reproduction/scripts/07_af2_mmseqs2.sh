@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Step 7 (optional extension): official AlphaFold2 run like the other MSA-based models
-# (af2_mmseqs2): on the shared ColabFold/GPU-MMseqs2 MSA and without templates.
+# Step 7 (MSA_SOURCE=precomputed only, and REQUIRED there): the 9th model, official
+# AlphaFold2 run like the other MSA-based models (af2_mmseqs2): on the shared ColabFold/
+# GPU-MMseqs2 MSA and without templates.
+#
+# With MSA_SOURCE=build you do NOT run this: protocol/run_round.sh already runs all 9
+# models in every round, and this script would double-count af2_mmseqs2.
 #
 # Same DeepMind AF2 code, params_model_1 weights and seed as `af2`; no jackhmmer/HHblits/
 # HHsearch search. Needs step 5 to have finished for the replicate (it reads
 # repro_<rep>_colabfold and repro_<rep>_combine). ~1.7 h of GPU inference per replicate.
-# Works the same with MSA_SOURCE=precomputed: the A3M is the one the replicate's colabfold used.
+# The A3M is the one that replicate's colabfold used.
 #
 #   bash reproduction/scripts/07_af2_mmseqs2.sh rep1     # one replicate
 #   bash reproduction/scripts/07_af2_mmseqs2.sh all      # every rep in REPS, then the report
@@ -29,6 +33,10 @@ load_config
 source "${REPRO_DIR}/scripts/lib_run.sh"
 export_gpu_env
 conda activate folding-benchmark || die "cannot activate folding-benchmark env"
+
+[[ "$MSA_SOURCE" == "precomputed" ]] || die "MSA_SOURCE=${MSA_SOURCE}: af2_mmseqs2 already ran as
+     part of every protocol round (all 9 models). Running it again here would double-count it.
+     Go straight to: bash reproduction/scripts/06_report.sh"
 
 TARGETS_CSV="${TARGETS_CSV:-${REPRO_DIR}/reference/casp15_casp16_targets_45.csv}"
 PREFIX="results/repro_af2_mmseqs2"

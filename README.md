@@ -150,7 +150,7 @@ Protein-Folding-Benchmark/
 ├── scripts/                          # Pipeline scripts used by the protocol
 ├── runners/                          # Per-model bash wrappers (run_<model>.sh)
 ├── envs/                             # Conda environment YAML files
-├── reproduction/                     # Reproduction kit for main's pre-protocol results; reference structures
+├── reproduction/                     # Reproduction kit for protocol v1 (drives protocol/); reference structures
 ├── results/protocol_v1/
 │   ├── rep1/
 │   │   ├── 01_msa_mmseqs2/           # Step 1: per-target runtimes (A3Ms not in git)
@@ -187,7 +187,7 @@ Protein-Folding-Benchmark/
 | Boltz-2 | Passaro et al., 2025, bioRxiv | [`10.1101/2025.06.14.659707`](https://doi.org/10.1101/2025.06.14.659707) | [`jwohlwend/boltz`](https://github.com/jwohlwend/boltz) | 521 M | None — explicit no-MSA mode |
 | Chai-1 | Boitreaud et al., 2024, bioRxiv | [`10.1101/2024.10.10.615955`](https://doi.org/10.1101/2024.10.10.615955) | [`chaidiscovery/chai-lab`](https://github.com/chaidiscovery/chai-lab) | 3.15 B (2.84 B ESM-2 + 316 M) | None — native embedding without MSA |
 | ColabFold | Mirdita et al., 2022, *Nat. Methods* | [`10.1038/s41592-022-01488-1`](https://doi.org/10.1038/s41592-022-01488-1) | [`sokrypton/ColabFold`](https://github.com/sokrypton/ColabFold) | 93.2 M | Yes — local ColabFold/MMseqs2 (`mmseqs2_uniref_env`) |
-| OpenFold | Ahdritz et al., 2024, *Nat. Methods* | [`10.1038/s41592-024-02272-z`](https://doi.org/10.1038/s41592-024-02272-z) | [`aqlaboratory/openfold`](https://github.com/aqlaboratory/openfold) | 93.2 M | Yes — shared ColabFold/MMseqs2 A3M from colabfold run. Uses OpenFold's own released weights, `finetuning_ptm_2.pt` (`model_1_ptm` preset), the highest-scoring checkpoint of that release (validation lDDT-Cα 0.9097). Round 1 was re-run with them on 2026-12-17; before that this row used AlphaFold2's `params_model_1.npz`. |
+| OpenFold | Ahdritz et al., 2024, *Nat. Methods* | [`10.1038/s41592-024-02272-z`](https://doi.org/10.1038/s41592-024-02272-z) | [`aqlaboratory/openfold`](https://github.com/aqlaboratory/openfold) | 93.2 M | Yes — shared ColabFold/MMseqs2 A3M from colabfold run. Uses OpenFold's own released weights, `finetuning_ptm_2.pt` (`model_1_ptm` preset), the highest-scoring checkpoint of that release (validation lDDT-Cα 0.9097). All three rounds use them: round 1 was re-run on them on 2026-12-17 (before that this row used AlphaFold2's `params_model_1.npz`), and rounds 2 and 3 ran after that date and used them from the start. |
 | Protenix | Zhang et al., 2026, bioRxiv | [`10.64898/2026.02.05.703733`](https://doi.org/10.64898/2026.02.05.703733) | [`bytedance/Protenix`](https://github.com/bytedance/Protenix) | 368 M | Yes — shared ColabFold/MMseqs2 A3M converted to paired/unpaired Protenix format |
 | AlphaFold2 (af2) | Jumper et al., 2021, *Nature* | [`10.1038/s41586-021-03819-2`](https://doi.org/10.1038/s41586-021-03819-2) | [`google-deepmind/alphafold`](https://github.com/google-deepmind/alphafold) | 93.2 M | Yes — official AlphaFold2 full database search + JAX inference, split into separate MSA-feature and inference CodeCarbon stages |
 | AlphaFold2 (af2_mmseqs2) | Jumper et al., 2021, *Nature* | [`10.1038/s41586-021-03819-2`](https://doi.org/10.1038/s41586-021-03819-2) | [`google-deepmind/alphafold`](https://github.com/google-deepmind/alphafold) | 93.2 M | Yes — official AlphaFold2 code and `params_model_1` on the shared ColabFold/MMseqs2 A3M, no templates |
@@ -229,7 +229,9 @@ conda run -n folding-benchmark python scripts/06_summarize_across_reps.py --prot
   --out-dir results/protocol_v1/replicate_summary_9models
 ```
 
-`PROTOCOL.md` also gives a 2-target smoke test (~1.5 h). The kit in `reproduction/` reproduces the pre-protocol results on `main`.
+`PROTOCOL.md` also gives a 2-target smoke test (~1.5 h).
+
+To reproduce these results on another machine, use the kit in [`reproduction/`](reproduction/). It installs the stack (including the CodeCarbon 3.2.3 pin and OpenFold's own weights), checks the measurement setup, and then runs `protocol/run_round.sh` itself with that machine's paths, so a reproduction executes this same code rather than a stand-in. It can also reuse the published MSAs instead of rebuilding them, which cuts the compute from ~127 h to ~35 h at the cost of quoting the MSA figures rather than measuring them. `reproduction/reference/` holds the expected n=3 values, regenerated from the three rounds by `reproduction/scripts/make_reference.py`.
 
 ## Scoring Methodology
 

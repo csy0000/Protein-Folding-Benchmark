@@ -6,13 +6,13 @@
 #   bash reproduction/scripts/01_install.sh                # everything
 #   bash reproduction/scripts/01_install.sh repos envs     # only some steps
 #
-# Steps: repos envs tmscore mmseqs
+# Steps: repos envs codecarbon openfold-weights tmscore mmseqs
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 load_config
 
 STEPS=("$@")
-[[ ${#STEPS[@]} -eq 0 ]] && STEPS=(repos envs tmscore mmseqs)
+[[ ${#STEPS[@]} -eq 0 ]] && STEPS=(repos envs codecarbon openfold-weights tmscore mmseqs)
 want() { local s; for s in "${STEPS[@]}"; do [[ "$s" == "$1" ]] && return 0; done; return 1; }
 
 if want repos; then
@@ -72,6 +72,44 @@ if want envs; then
   conda run -n af2 python -c "import jax; print('af2 jax', jax.devices())"
 fi
 
+if want codecarbon; then
+  log "== Pinning CodeCarbon ${CODECARBON_VERSION} in: ${CODECARBON_ENVS}"
+  # Protocol v1's energy numbers are only comparable when every tracker is the same build:
+  # CodeCarbon versions differ in how they obtain CPU energy (RAPL counter vs TDP estimate).
+  snap="${OUTPUT_DIR}/env_snapshots"; mkdir -p "$snap"
+  for env in $CODECARBON_ENVS; do
+    have="$(codecarbon_version_in "$env")"
+    if [[ "$have" == "$CODECARBON_VERSION" ]]; then
+      log "codecarbon ${have} already in ${env}"
+      continue
+    fi
+    log "installing codecarbon==${CODECARBON_VERSION} in ${env} (was ${have:-<missing>})"
+    conda run -n "$env" pip freeze > "${snap}/${env}_pip_freeze_before_codecarbon_$(date +%Y%m%d_%H%M%S).txt"
+    conda run -n "$env" pip install -q "codecarbon==${CODECARBON_VERSION}" \
+      || die "pip install codecarbon==${CODECARBON_VERSION} failed in ${env}"
+  done
+  check_codecarbon_envs | sed 's/^/         /' \
+    || die "CodeCarbon is still not ${CODECARBON_VERSION} everywhere; fix the envs above before measuring anything."
+fi
+
+if want openfold-weights; then
+  # OpenFold runs its OWN released weights, not AlphaFold2's. Downloaded here rather than
+  # on first use, because getting this wrong silently changes OpenFold's accuracy.
+  if [[ -f "$OPENFOLD_PARAM_PATH" ]]; then
+    log "OpenFold weights present: ${OPENFOLD_PARAM_PATH}"
+  else
+    log "== Downloading OpenFold weights (375 MB) -> ${OPENFOLD_PARAM_PATH}"
+    mkdir -p "$(dirname "$OPENFOLD_PARAM_PATH")"
+    wget -q --show-progress -O "${OPENFOLD_PARAM_PATH}.part" "$OPENFOLD_PARAM_URL" \
+      || die "download failed: ${OPENFOLD_PARAM_URL}"
+    got="$(sha256sum "${OPENFOLD_PARAM_PATH}.part" | awk '{print $1}')"
+    [[ "$got" == "$OPENFOLD_PARAM_SHA256" ]] \
+      || die "checksum mismatch for OpenFold weights: got ${got}, expected ${OPENFOLD_PARAM_SHA256}. Delete ${OPENFOLD_PARAM_PATH}.part and retry."
+    mv "${OPENFOLD_PARAM_PATH}.part" "$OPENFOLD_PARAM_PATH"
+    log "OpenFold weights verified (sha256 ${got})"
+  fi
+fi
+
 if want tmscore; then
   bin_dir="$(conda run -n folding-benchmark python -c 'import sys, os; print(os.path.join(sys.prefix, "bin"))')"
   if [[ -x "${bin_dir}/TMscore" ]]; then
@@ -106,3 +144,7 @@ if want mmseqs; then
 fi
 
 log "Install steps done: ${STEPS[*]}. Next: bash reproduction/scripts/00_check_prereqs.sh --stage install"
+if ! rapl_readable; then
+  log "NOTE: Intel RAPL counters are not readable, so CodeCarbon would estimate CPU energy"
+  log "      instead of measuring it. Before running a round: ${RAPL_FIX_HINT}"
+fi

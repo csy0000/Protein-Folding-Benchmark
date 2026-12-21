@@ -3,8 +3,13 @@
 You are a coding agent (e.g. Claude Code) helping a person who has **no experience with
 protein-structure software** reproduce this benchmark. Your goal is to make
 `reproduction_output/RESULTS.md` and `reproduction_output/COMPARISON.md` exist, with
-`COMPARISON.md` ending in **Overall accuracy verdict: PASS**, and then explain the outcome
-to the person in plain language.
+`COMPARISON.md` ending in **Overall accuracy verdict: PASS** *and* **Measurement setup:
+PASS**, and then explain the outcome to the person in plain language.
+
+Both verdicts matter. The first says the structures are right; the second says the energy
+numbers were recorded the way the published ones were (CodeCarbon 3.2.3, `tracking_mode=
+process`, grid KOR, Intel RAPL readable). A run that passes only the first has valid
+structures and meaningless energy figures.
 
 Everything needed is already scripted in `reproduction/scripts/`. Your job is to run the
 scripts in order, check each one's success criterion, fix environment problems, and keep
@@ -21,14 +26,23 @@ Read `reproduction/README.md` once for context before starting.
 1. **Ask before anything expensive or irreversible.** Before each of these, get an explicit yes:
    - the MSA source (step 0): the person chooses, never you;
    - starting the 4.2 TB database download (step 2B, `MSA_SOURCE=build` only);
-   - starting the replicates (step 5: ~31 h of exclusive machine time with precomputed
-     MSAs, ~111 h when building them);
+   - starting the rounds (step 5: ~35 h of exclusive machine time with precomputed
+     MSAs, ~127 h when building them);
    - using `sudo`, installing system packages, or touching the NVIDIA driver;
    - deleting anything outside `reproduction_output/` and `results/repro_*`.
-2. **One GPU job at a time.** Never run two replicates, or a replicate and the smoke test,
-   concurrently. Don't run other GPU or CPU-heavy work while a replicate is running. Cost
-   is part of what is measured.
-3. **Never edit `reproduction/reference/`.** It holds the reference answers.
+2. **One GPU job at a time.** Never run two rounds, or a round and the smoke test,
+   concurrently, and don't run other GPU or CPU-heavy work while a round is running. Cost
+   is part of what is measured, and in `process` mode CodeCarbon still reads the whole CPU
+   package from RAPL, so a neighbouring job lands in the person's numbers.
+   **Never reboot the machine during a round**, and remember that rebooting resets the RAPL
+   permission (see step 1).
+3. **Never edit `reproduction/reference/`.** It holds the reference answers, generated
+   from the published rounds by `reproduction/scripts/make_reference.py`.
+4. **Never change a protocol setting to make something pass.** CodeCarbon's version,
+   `tracking_mode`, the grid, the sampling interval, `AF2_EXTERNAL_TRACKER` and OpenFold's
+   weights define protocol v1. `protocol/lib.sh` refuses to take them from this kit, and
+   `06_report.sh` fails if the recorded values differ. If one of them cannot be satisfied,
+   say so to the person; do not work around it.
 4. **Long jobs go in `tmux` (or `nohup`)** so they survive your session ending. Check on
    them by reading their logs; don't keep a foreground command attached for hours.
 5. **Report honestly.** If a step fails, say which step, quote the error, and say what you
@@ -55,24 +69,34 @@ keep the numbers):
 >
 > | *MSA* | *Runtime* | *Energy* | *CO₂* |
 > |---|---:|---:|---:|
-> | *ColabFold/MMseqs2 (per replicate)* | *6.55 ± 0.17 h* | *574 ± 177 Wh* | *273 ± 84 g* |
-> | *Official AlphaFold2 search (per replicate)* | *19.81 ± 0.02 h* | *3,883 ± 52 Wh* | *1,844 ± 25 g* |
+> | *ColabFold/MMseqs2 (per round)* | *10.37 ± 0.05 h* | *1,097 ± 9 Wh* | *472 ± 4 g* |
+> | *Official AlphaFold2 search (per round)* | *20.43 ± 0.04 h* | *2,455 ± 4 Wh* | *1,057 ± 2 g* |
 >
 > *Accuracy is fully reproduced, and inference runtime, energy and CO₂ are measured on
-> this machine. Setup takes about an hour and the three replicates about 31 h.*
+> this machine. Setup takes about an hour and the three rounds about 35 h.*
 >
 > ***B. Build the MSAs from the sequence databases, like the reference run.*** *We download
 > ~4.2 TB of databases (1–3 days, needs ≥ 4.5 TB free disk and ≥ 128 GB RAM), and the
-> replicates take about 111 h (~37 h each) because each includes the ~20 h AlphaFold2
-> search and a ~6.5 h MMseqs2 search. The MSA cost is then measured on this machine too.*
+> rounds take about 127 h (~42 h each) because each includes the ~20 h AlphaFold2
+> search and a ~10 h MMseqs2 search. The MSA cost is then measured on this machine too,
+> and the run uses the published driver itself rather than a stand-in.*
 >
 > *Which do you prefer?"*
 
 Write the answer into `reproduction/config.env` as `MSA_SOURCE=precomputed` (A) or
 `MSA_SOURCE=build` (B), and note it in `AGENT_LOG.md`. Every script refuses to run while
 `MSA_SOURCE` is empty. Both paths run the same model code on the same MSAs: the MMseqs2
-search returned byte-identical A3Ms in all three published replicates, so option A feeds
+search returned byte-identical A3Ms in all three published rounds, so option A feeds
 the models exactly what option B would.
+
+The choice also decides **what runs** in step 5:
+
+- **B (`build`)** runs `protocol/run_round.sh`, the published driver, with this machine's
+  paths handed to it through `reproduction_output/protocol_site.env`. All 9 models, three
+  serial steps, ~42 h per round. Step 7 is then skipped.
+- **A (`precomputed`)** runs this kit's own inference driver, because protocol steps 1 and
+  2 *are* the two searches option A skips. 8 models in step 5; step 7 adds the 9th and is
+  **required**, not optional.
 
 ```bash
 cp reproduction/scripts/config.env.example reproduction/config.env
@@ -87,7 +111,7 @@ Edit `reproduction/config.env` together with the person:
 | `DB_ROOT` | Option B: a directory on a disk with **≥ 4.5 TB free**, outside the repo (check with `df -h`). Option A: any disk with ≥ 10 GB free; only the AlphaFold2 weights go there. |
 | `COLABFOLD_MMSEQS` | Where the MMseqs2 binary will be installed, e.g. `$HOME/software/mmseqs/bin/mmseqs`. Step 1 installs it there. |
 | `GPU` | Index of the GPU to use (`nvidia-smi` lists them). Pick a healthy card with ≥ 24 GB that nobody else uses. |
-| everything else | Leave as is. These settings pin the run to the reference. |
+| everything else | **Leave as is.** The "Measurement protocol v1" block pins the run to the reference and `06_report.sh` checks it. |
 
 Then run:
 
@@ -119,8 +143,30 @@ bash reproduction/scripts/00_check_prereqs.sh --stage install
 
 **Success:** the second command ends with `0 FAIL`.
 
-`01_install.sh` is idempotent and takes step names (`repos envs tmscore mmseqs`), so after
-fixing a problem, re-run only the failed step.
+`01_install.sh` is idempotent and takes step names (`repos envs codecarbon openfold-weights
+tmscore mmseqs`), so after fixing a problem, re-run only the failed step.
+
+Two of those steps exist for protocol v1 and must not be skipped:
+
+- `codecarbon` pins **CodeCarbon 3.2.3** in `folding-benchmark`, `af2` and `colabfold`
+  (saving each env's `pip freeze` first). Other versions obtain CPU energy differently —
+  RAPL counter versus TDP estimate — so mixing them makes the energy columns incomparable.
+- `openfold-weights` downloads OpenFold's **own** `finetuning_ptm_2.pt` (375 MB) and
+  verifies its SHA-256. OpenFold must not run AlphaFold2's `params_model_1.npz`; that
+  changes its accuracy.
+
+### Make the RAPL counters readable (needs `sudo`, once per boot)
+
+CodeCarbon measures CPU energy from Intel RAPL. The counters are root-only after every
+reboot, and without them CodeCarbon silently **estimates** CPU energy from TDP instead,
+which is not the quantity the reference reports. Ask the person to run (or to approve):
+
+```bash
+sudo chmod o+r /sys/class/powercap/intel-rapl:*/energy_uj
+```
+
+`00_check_prereqs.sh` FAILs without it, and so does the protocol's own preflight. It resets
+at every reboot, so re-run it after any restart — and never reboot during a round.
 
 ### Environment build failures
 
@@ -191,7 +237,7 @@ bash reproduction/scripts/03_prepare_targets.sh
 
 **Success:** `25 mmCIFs cached` (or more).
 
-When the downloads have finished:
+When the downloads have finished, run the full preflight:
 
 ```bash
 bash reproduction/scripts/00_check_prereqs.sh
@@ -201,21 +247,30 @@ bash reproduction/scripts/00_check_prereqs.sh
 `MSA_SOURCE=precomputed`, WARNs about MMseqs2 and jackhmmer/HHblits are expected too: only
 the database search uses them.
 
+The `== Measurement protocol v1` block must be all PASS: CodeCarbon 3.2.3 in all three
+envs, RAPL readable, `tracking_mode=process`, grid KOR, the AF2 external tracker enabled,
+and OpenFold's own weights present. **Do not continue with a FAIL there.** The round would
+still produce structures, but its energy numbers could not be compared with the reference,
+and you would only find out ~42 h later.
+
 ## Step 4: Smoke test (1–2 h)
 
 ```bash
 tmux new -d -s smoke 'bash reproduction/scripts/04_smoke_test.sh > reproduction_output/logs/smoke_console.log 2>&1'
 ```
 
-This runs target T1104 through all 8 models, then combines, builds references and scores
-it. With `MSA_SOURCE=build` this includes the full AF2 database search and a MMseqs2
-search; with `precomputed` both are replaced by the package's MSAs and the smoke test is
-much quicker. On first use every model also downloads its
-weights (~30 GB total) into `weights/`.
+This runs target T1104 through every model, then combines, builds references and scores
+it. With `MSA_SOURCE=build` it goes through the real protocol driver and includes the full
+AF2 database search, a MMseqs2 search and all 9 models; with `precomputed` both searches
+are replaced by the package's MSAs, the smoke test is much quicker, and it covers the 8
+models step 5 runs (`af2_mmseqs2` is reported as `skipped (step 7)`, which is not a
+failure). On first use every model also downloads its weights (~30 GB total) into
+`weights/`.
 
-**Success:** the console log ends with `SMOKE TEST: PASS`, and the per-model table shows
-all 8 models. Check progress in `reproduction_output/logs/smoke.log`; per-model logs are
-in `results/repro_smoke_*/logs/T1104_<model>.log`.
+**Success:** the console log ends with `SMOKE TEST: PASS`. Check progress in
+`reproduction_output/logs/smoke.log`; per-model logs are in
+`results/repro_smoke_*/logs/T1104_<model>.log` (`precomputed`) or under
+`results/repro_protocol/smoke/` (`build`).
 
 If a model fails, open its per-model log. The runner's error is near the end. Typical fixes:
 
@@ -234,21 +289,23 @@ If a model fails, open its per-model log. The runner's error is near the end. Ty
 
 The smoke test deletes and recreates only `results/repro_smoke_*`, so re-running is safe.
 
-Report the smoke result and the per-model runtimes to the person
-(`results/repro_smoke_combine/metadata/prediction_manifest.csv`, column
-`total_runtime_sec`). They give a first idea of how this machine compares with the reference.
+Report the smoke result and the per-model runtimes to the person. The deliverable path is
+printed by the script as `Smoke deliverable: <dir>`; the runtimes are in that directory's
+`metadata/prediction_manifest.csv`, column `total_runtime_sec`. They give a first idea of
+how this machine compares with the reference.
 
-## Step 5: The three replicates (needs the person's OK; ~31 h precomputed, ~111 h build)
+## Step 5: The three rounds (needs the person's OK; ~35 h precomputed, ~127 h build)
 
 Tell the person (numbers for hardware like the reference, 1 × RTX A5000):
 
-- `MSA_SOURCE=precomputed`: *"The smoke test passed. The full benchmark is 3 replicates × 45
-  targets × 8 models. With the precomputed MSAs, each replicate takes about 10–11 h, about
-  31 h in total. Nothing else should run on this machine meanwhile. OK to start?"*
-- `MSA_SOURCE=build`: *"The smoke test passed. The full benchmark is 3 replicates × 45
-  targets × 8 models. Expect about 37 h per replicate (each includes AF2's ~20 h database
-  search), roughly 4.5 days in total. Nothing else should run on this machine meanwhile.
-  OK to start?"*
+- `MSA_SOURCE=precomputed`: *"The smoke test passed. The full benchmark is 3 rounds × 45
+  targets. With the precomputed MSAs, each round takes about 10–11 h, about 35 h in total
+  including the 9th model. Nothing else should run on this machine meanwhile, and the
+  machine must not be rebooted. OK to start?"*
+- `MSA_SOURCE=build`: *"The smoke test passed. The full benchmark is 3 rounds × 45
+  targets × 9 models. Expect about 42 h per round (each includes AF2's ~20 h database
+  search and a ~10 h MMseqs2 search), roughly 5.5 days in total. Nothing else should run
+  on this machine meanwhile, and the machine must not be rebooted. OK to start?"*
 
 After they say yes:
 
@@ -259,36 +316,61 @@ tmux new -d -s bench 'bash reproduction/scripts/05_run_replicate.sh all > reprod
 To monitor, check every few hours rather than continuously:
 
 ```bash
-tail -5 reproduction_output/logs/rep1.log          # current phase + gate results
-grep -h GATE reproduction_output/logs/rep*.log      # per-group success rates
+tail -5 reproduction_output/logs/rep1.log           # current phase
 nvidia-smi                                           # GPU busy and healthy?
+# MSA_SOURCE=build:
+cat results/repro_protocol/rep1/status               # which protocol step is running
+cat results/repro_protocol/rep1/step_times.csv       # finished steps
+# MSA_SOURCE=precomputed:
+grep -h GATE reproduction_output/logs/rep*.log       # per-group success rates
 ```
 
-Each replicate runs its 3 model groups in this order: msa-free (chai1, esmfold, omegafold),
-then colabfold (colabfold, boltz2, openfold, protenix), then af2. After that come combine,
-references and scoring. After each group, a **gate** requires ≥ 90 % successful predictions.
-If a gate fails, the script stops before wasting hours.
+**With `MSA_SOURCE=build`,** each round is `protocol/run_round.sh`: step 1 (MMseqs2 MSA,
+~10 h) → step 2 (AF2 search → `features.pkl`, ~20 h) → step 3 (all 9 models' inference,
+combine, references, scoring, ~12 h) → step 4 (summary). It stops at the first failed step
+and writes the reason to `results/repro_protocol/<rep>/status`. Before each step it re-checks
+that RAPL is readable, that every env still has CodeCarbon 3.2.3, and that the GPUs are idle.
+
+**With `MSA_SOURCE=precomputed`,** each round runs 3 model groups in this order: msa-free
+(chai1, esmfold, omegafold), then colabfold (colabfold, boltz2, openfold, protenix), then
+af2; then combine, references and scoring. After each group a **gate** requires ≥ 90 %
+successful predictions, so a bad run stops before wasting hours.
 
 **If it stops:**
 
-1. Read the end of `reproduction_output/logs/<rep>.log`. The gate line lists the failed
+1. Read the end of `reproduction_output/logs/<rep>.log`, and with `build` also
+   `results/repro_protocol/<rep>/status`. With `precomputed` the gate line lists the failed
    `target/model` pairs.
-2. Look at those pairs' logs in `results/repro_<rep>_<group>/logs/`.
+2. Look at those pairs' logs: `results/repro_<rep>_<group>/logs/` (`precomputed`) or
+   `results/repro_protocol/<rep>/0*/logs/` (`build`).
 3. **GPU fault pattern:** `CUDA error: unspecified launch failure`, then every later
    prediction fails, then `nvidia-smi` can't read the card. A hung GPU can't be reset in
    software and poisons CUDA for *all* GPUs. Pinning another GPU won't help. Tell the
    person the machine needs a **reboot**, and suggest pinning a different `GPU` afterwards.
-4. Once the cause is fixed, **re-run the same command**. A replicate resumes: finished
-   predictions are kept, and only failed ones re-run. `all` re-enters finished replicates
-   quickly, because everything resumes.
+   After any reboot, re-apply the RAPL permission (step 1) before restarting.
 
-Re-running a single replicate: `bash reproduction/scripts/05_run_replicate.sh rep2`.
-With `MSA_SOURCE=build`, replicates 2 and 3 need replicate 1's AF2 output
-(`results/repro_rep1_af2/`), so **never delete it**. With `precomputed`, every replicate
-reads AF2's features from the package instead.
+**Restarting differs by mode, and this matters:**
 
-**Success per replicate:** its log ends with `===== repN: DONE` and a table of 8 models,
-each with `45` targets ok.
+- `precomputed` **resumes**: re-run the same command. Finished predictions are kept and
+  only failed ones re-run; `all` re-enters finished rounds quickly.
+- `build` does **not resume**. Every protocol step refuses to write into a directory that
+  already holds results, so a round that died partway must be moved aside and restarted
+  from the beginning:
+
+  ```bash
+  mv results/repro_protocol/rep2 results/repro_protocol/rep2.partial.$(date +%Y%m%d_%H%M%S)
+  bash reproduction/scripts/05_run_replicate.sh rep2
+  ```
+
+  `05_run_replicate.sh` refuses to start rather than half-overwriting, and tells you this.
+  A *finished* round is skipped, so re-running `all` is safe. Tell the person before
+  discarding a partial round: with `build` that is up to 42 h of machine time.
+
+With `precomputed`, every round reads AF2's features from the package.
+
+**Success per round:** its log ends with `===== repN: DONE -> <deliverable>`. With `build`,
+`results/repro_protocol/<rep>/status` reads `repN: COMPLETE` and
+`results/repro_protocol/<rep>/summary/summary.md` exists.
 
 ## Step 6: Report (2 min)
 
@@ -296,7 +378,15 @@ each with `45` targets ok.
 bash reproduction/scripts/06_report.sh
 ```
 
-**Success:** exit code 0 and `COMPARISON.md` ends with `Overall accuracy verdict: PASS`.
+**Success:** exit code 0, and `COMPARISON.md` ends with **both** `Overall accuracy
+verdict: PASS` and `Measurement setup: PASS`.
+
+The "Measurement setup (CodeCarbon)" section lists every distinct combination of CodeCarbon
+version, `tracking_mode` and grid found in the run's own CSVs. It must show one row,
+`3.2.3 / process / KOR`, covering every stage. Any other row means some stage was recorded
+by a different method, so its energy cannot be compared with the reference; the script then
+exits 1. Do not paper over it — find which env drifted (`bash protocol/00_setup_codecarbon.sh`)
+and re-run the affected round.
 With `MSA_SOURCE=precomputed`, `COMPARISON.md` also has a section "MSA build cost
 (precomputed MSAs)". It must say that all MSA build costs equal the published values; a
 mismatch is a pipeline problem (the script then exits 1), not a hardware difference.
@@ -324,11 +414,15 @@ mismatch is a pipeline problem (the script then exits 1), not a hardware differe
   inference. Say this explicitly in the final report, because the whole-benchmark totals
   still include the published MSA hours that this machine did not spend.
 
-## Step 7 (optional): AlphaFold2 with an MMseqs2 MSA (`af2_mmseqs2`, the 9th model)
+## Step 7 (`MSA_SOURCE=precomputed` only, and required): AlphaFold2 with an MMseqs2 MSA
 
-Do this only after step 6 passes, and only if the person wants it. The published results
-include `af2_mmseqs2` as a 9th model (added 2026-10-24 to the same three replicates), so
-the reference has numbers for it. It answers a question the 8-model benchmark leaves open.
+`af2_mmseqs2` is the benchmark's 9th model and the reference reports it, so a `precomputed`
+reproduction is **not complete without this step** — run it after step 5, then re-run
+step 6. It is not optional, and `06_report.sh` warns when a round has only 8 models.
+
+**With `MSA_SOURCE=build`, skip this step entirely.** Every protocol round already runs all
+9 models, and `07_af2_mmseqs2.sh` refuses to start in that mode rather than double-counting
+`af2_mmseqs2`. Go straight from step 5 to step 6.
 
 ### Why it is needed
 
@@ -356,17 +450,17 @@ code and weights only.
    `af2` env) builds each target's `features.pkl` from scratch, with AF2's own
    functions and no database search:
    - sequence features from the target FASTA (`pipeline.make_sequence_features`);
-   - MSA features from the A3M the replicate's openfold consumed
+   - MSA features from the A3M the round's openfold consumed
      (`parsers.parse_a3m` + `pipeline.make_msa_features`);
    - empty template features, exactly what AF2 produces when HHsearch finds no hit.
      T1129s2 in the reference `af2` run had 0 templates and ran normally.
 2. **Inference through the normal AF2 path.** `af2_mmseqs2` is a model label in
    `scripts/run_manifest_predictions.sh`. It is mapped to `runners/run_af2.sh` with the
    prebuilt features, and it never falls back to a database search. It uses the same
-   `AF2_RANDOM_SEED` as that replicate's `af2`. `scripts/run_af2_mmseqs2.sh` drives one
-   replicate end to end.
+   `AF2_RANDOM_SEED` as that round's `af2`. `scripts/run_af2_mmseqs2.sh` drives one
+   round end to end.
 3. **Cost.** `af2_mmseqs2` records no MSA stage, so like boltz2 it is charged that
-   replicate's ColabFold MSA build cost
+   round's ColabFold MSA build cost
    (`fix_boltz2_shared_msa_attribution.py --model af2_mmseqs2`).
 4. **Side-by-side scoring.** af2, af2_mmseqs2, colabfold and openfold are copied into
    `results/repro_af2_mmseqs2_score_<rep>/` and scored there for `AF2_MMSEQS2.md`.
@@ -381,13 +475,13 @@ code and weights only.
 ### Run it
 
 ```bash
-tmux new -s af2mm 'bash reproduction/scripts/07_af2_mmseqs2.sh all'   # ~1.7 h GPU per replicate
+tmux new -s af2mm 'bash reproduction/scripts/07_af2_mmseqs2.sh all'   # ~1.8 h GPU per round
 ```
 
 Or run `07_af2_mmseqs2.sh rep1`, then `rep2`, then `rep3`, and then
 `07_af2_mmseqs2.sh report` and `06_report.sh`. It is resumable: finished predictions are kept.
 
-Ask the person before starting. It is ~5 h of GPU time, and nothing else may run during it.
+Ask the person before starting. It is ~5.5 h of GPU time, and nothing else may run during it.
 
 ### Validation that is built in
 
@@ -408,14 +502,17 @@ Ask the person before starting. It is ~5 h of GPU time, and nothing else may run
   `af2_mmseqs2`, next to `af2`, `colabfold` and `openfold`.
 - The **paired** per-target difference `af2_mmseqs2 − af2` (mean, std, and how many targets
   improve or worsen), because the two share everything except the MSA.
-- Cost: MSA build time/energy for MMseqs2 (≈ 6.5 h / 45 targets in the reference) vs
-  jackhmmer/HHblits (≈ 19.8 h per replicate). This is the cost side of the same comparison. (With
-  precomputed MSAs these are the published values.)
+- Cost: MSA build time/energy for MMseqs2 (10.37 ± 0.05 h per round over the 45 targets in
+  the reference) vs AF2's own jackhmmer/HHblits search (20.43 ± 0.04 h). This is the cost
+  side of the same comparison. (With precomputed MSAs these are the published values.)
 - One sentence that answers the question: *how much accuracy does AF2 lose or gain with the
   ~3× cheaper GPU-MMseqs2 MSA?*
-- The `af2_mmseqs2` verdict in `COMPARISON.md`. Reference: 0.8752 ± 0.0014 lDDT-Cα; paired
-  difference to `af2` +0.0076 ± 0.0407 (almost all of it from T1266); total 8.27 ± 0.17 h per
-  replicate (6.55 h MSA + 1.72 h inference).
+- The `af2_mmseqs2` verdict in `COMPARISON.md`. Reference (n=3): 0.8752 ± 0.0014 lDDT-Cα
+  against `af2`'s 0.8652 ± 0.0022; paired per-target difference +0.0100 ± 0.0463 over 135
+  (round, target) pairs, better on 71 and worse on 64, so the spread is far larger than the
+  mean shift; total 12.14 ± 0.05 h per round (10.37 h MSA + 1.78 h inference) against
+  `af2`'s 22.21 ± 0.04 h (20.43 h MSA + 1.78 h inference). Same inference cost, about half
+  the MSA cost.
 
 ## Final report to the person
 
@@ -427,24 +524,39 @@ Write it in plain language, at most one screen:
    With precomputed MSAs, say that MSA cost is the published measurement and only
    inference was measured here.
 4. Anything you had to change from the defaults (env pins, GPU swaps, reruns), from `AGENT_LOG.md`.
-5. Where the files are: `reproduction_output/` for summaries, `results/repro_rep*_combine/`
-   for structures and per-target scores.
+5. Where the files are: `reproduction_output/` for summaries, and for structures and
+   per-target scores either
+   `results/repro_protocol/<rep>/03_inference/*_combine-9models-gpu_<rep>/` (`build`, which
+   also has that round's own `summary/` and its 5 s `rapl.csv` / `gpu_power.csv` logs) or
+   `results/repro_<rep>_combine9/` (`precomputed`).
 
 ## Things that look like bugs but are not
 
 - **openfold, boltz2 and protenix total runtimes are almost equal to colabfold's.** They are
   charged the shared MSA that colabfold built. This is intended ("attributed cost"). Never
   sum per-model totals; the whole-benchmark table counts the MSA once.
-- **With precomputed MSAs, AF2 shows ~21.5 h per replicate although it ran for ~1.7 h.** Each
-  replicate is charged that replicate's published ~20 h search (`msa_cost_source` in its
-  `metadata.json`). With the older v1 package, which has only replicate 1's search, every
-  replicate loads and is charged that one.
+- **With precomputed MSAs, AF2 shows ~22 h per round although it ran for ~1.8 h.** Each
+  round is charged that round's published ~20 h search (`msa_cost_source` in its
+  `metadata.json`). With the older v1 package, which has only round 1's search, every
+  round loads and is charged that one.
 - **With precomputed MSAs, colabfold's metadata says `msa_reused: false`.** It is accounted
   as the MSA builder (charged the published build cost), so the shared MSA is still counted
   once in the whole-benchmark totals. `msa_precomputed: true` and `msa_cost_source` in its
   `metadata.json` record where the cost came from.
 - **`msa_build_included_in_runtime` says `false` for openfold/protenix** even though their
   totals include the MSA. This is a known stale column, so don't "fix" totals based on it.
-- **esmfold/omegafold show ± 0.0000.** They are deterministic, so this is correct.
-- **Energy differs a lot between machines while runtime is similar.** CodeCarbon's CPU
-  power estimate depends on what counters the machine exposes.
+
+- **Energy differs a lot between machines while runtime is similar.** CPU energy is the
+  whole RAPL package, so it depends on the CPU model and on what else the machine does.
+  This is why the protocol requires an idle machine. It is a hardware difference, not a
+  reproduction failure — as long as "Measurement setup" says PASS.
+- **`af2`'s RAM energy looks small next to its CPU energy.** AF2's tracker runs in a
+  separate idle wrapper process (`AF2_EXTERNAL_TRACKER=1`). Tracking it from inside the
+  busy AF2 process is what over-counts RAM; the small number is the corrected one.
+- **A round reports two "RAPL corrections" in its own `summary/`.** Protocol round 1 had
+  two step-2 stages where CodeCarbon's CPU energy exceeded the round's independent 5 s RAPL
+  log by a whole counter range; the summary subtracts them and lists them in
+  `rapl_corrections.csv`, keeping the raw values in the `*_raw` columns. Seeing a few is
+  normal; seeing them in step 3 would mean the AF2 external tracker is not active.
+- **Only esmfold and omegafold show ± 0.0000.** Every other model moves between rounds; see
+  the nondeterminism table in `reproduction/README.md` for the measured size.

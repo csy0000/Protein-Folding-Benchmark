@@ -67,6 +67,30 @@ if conda env list | awk '{print $1}' | grep -qx folding-benchmark; then
     conda run -n folding-benchmark which "$bin" >/dev/null 2>&1 && pass "$bin in folding-benchmark" || fail "$bin not in folding-benchmark env"
   done
 fi
+echo "== Measurement protocol v1 (energy numbers depend on all of this)"
+while read -r env version; do
+  if [[ "$version" == "$CODECARBON_VERSION" ]]; then pass "codecarbon ${version} in ${env}"
+  else fail "codecarbon in ${env} is ${version}, protocol v1 needs ${CODECARBON_VERSION} (run: bash protocol/00_setup_codecarbon.sh)"; fi
+done < <(check_codecarbon_envs)
+if rapl_readable; then
+  pass "Intel RAPL counters readable (CodeCarbon measures CPU energy)"
+else
+  fail "Intel RAPL counters unreadable: CodeCarbon would ESTIMATE CPU energy from TDP instead of measuring it, which is not the reference's quantity. Fix: ${RAPL_FIX_HINT}"
+fi
+[[ "$PFB_CARBON_TRACKING_MODE" == "process" ]] && pass "tracking_mode=process" \
+  || fail "PFB_CARBON_TRACKING_MODE=${PFB_CARBON_TRACKING_MODE}, protocol v1 uses process"
+[[ "$PFB_CARBON_COUNTRY" == "KOR" ]] && pass "grid ${PFB_CARBON_COUNTRY}" \
+  || warn "PFB_CARBON_COUNTRY=${PFB_CARBON_COUNTRY}; the reference used KOR (world-average CO2 is derived separately and is unaffected)"
+[[ "$AF2_EXTERNAL_TRACKER" == "1" ]] && pass "AF2 external CodeCarbon tracker enabled" \
+  || fail "AF2_EXTERNAL_TRACKER=${AF2_EXTERNAL_TRACKER}; protocol v1 needs 1, or AF2's RAM and CPU energy are over-counted"
+[[ -f scripts/run_af2_tracked.py ]] && pass "scripts/run_af2_tracked.py (external tracker wrapper)" \
+  || fail "scripts/run_af2_tracked.py missing: repository predates the AF2 external tracker"
+n_gpu="$(nvidia-smi --query-gpu=index --format=csv,noheader 2>/dev/null | wc -l)"
+busy="$(nvidia-smi --query-gpu=index,utilization.gpu,memory.used --format=csv,noheader,nounits 2>/dev/null \
+        | awk -F', *' -v m="$UTIL_IDLE_MAX" '$2>m || $3>500 {printf "GPU%s ", $1}')"
+[[ -z "$busy" ]] && pass "all ${n_gpu} GPU(s) idle" \
+  || warn "GPUs in use: ${busy}- a round must have the whole machine to itself, or its timing and energy are wrong"
+
 # The MSA search tools only run with MSA_SOURCE=build.
 search_tool_missing() { if [[ "$MSA_SOURCE" == "build" ]]; then fail "$@"; else warn "$* (only MSA_SOURCE=build uses it)"; fi; }
 for bin in jackhmmer hhblits hhsearch kalign; do
@@ -110,7 +134,12 @@ else
 fi
 
 echo "== Weights (weights/; every model downloads its own on first use, i.e. during 04_smoke_test.sh)"
-[[ -f weights/colabfold/params/params_model_1.npz ]] && pass "colabfold/openfold params" || warn "weights/colabfold/params/params_model_1.npz not yet downloaded"
+[[ -f weights/colabfold/params/params_model_1.npz ]] && pass "colabfold params" || warn "weights/colabfold/params/params_model_1.npz not yet downloaded"
+if [[ -f "$OPENFOLD_PARAM_PATH" ]]; then
+  pass "openfold own weights ${OPENFOLD_PARAM_PATH}"
+else
+  fail "${OPENFOLD_PARAM_PATH} missing: OpenFold must run its OWN weights, not AF2's (run: bash reproduction/scripts/01_install.sh openfold-weights)"
+fi
 [[ -f "weights/protenix/checkpoint/${PROTENIX_MODEL_NAME}.pt" ]] && pass "protenix ${PROTENIX_MODEL_NAME}" || warn "weights/protenix/checkpoint/${PROTENIX_MODEL_NAME}.pt not yet downloaded"
 for d in boltz chai1 torch; do
   [[ -n "$(ls -A "weights/${d}" 2>/dev/null)" ]] && pass "weights/${d}" || warn "weights/${d} not yet downloaded"

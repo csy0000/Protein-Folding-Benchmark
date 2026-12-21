@@ -1,32 +1,41 @@
 #!/usr/bin/env bash
-# Run one full benchmark replicate (8 models x 45 targets -> combine -> references -> score),
-# or all replicates listed in REPS (config.env) in order.
+# Run one measurement round (= one replicate), or every round listed in REPS.
 #
 #   bash reproduction/scripts/05_run_replicate.sh rep1
 #   bash reproduction/scripts/05_run_replicate.sh all          # runs $REPS serially
 #   nohup bash reproduction/scripts/05_run_replicate.sh all > reproduction_output/logs/replicates.log 2>&1 &
 #
-# Output per replicate <rep>:
-#   results/repro_<rep>_msa-free/    chai1, esmfold, omegafold
-#   results/repro_<rep>_colabfold/   colabfold (builds the MMseqs2 MSA), then boltz2,
-#                                     openfold, protenix (reuse that MSA)
-#   results/repro_<rep>_af2/         af2 (full jackhmmer/HHblits search, ~20 h, in every
-#                                     replicate, as the reference did)
+# WHAT ACTUALLY RUNS depends on MSA_SOURCE (config.env):
 #
-# MSA_SOURCE=precomputed (config.env) skips both MSA searches: colabfold is fed the
-# published A3M and af2 the published features.pkl of the same replicate, and each is
-# charged that replicate's published MSA build runtime/energy/CO2.
-#   results/repro_<rep>_combine/     the deliverable: predictions, references, scores
+# MSA_SOURCE=build -> protocol/run_round.sh, the exact driver that produced the published
+#   numbers. Three serial steps on one GPU, ~42 h per round:
+#     1  ColabFold/GPU-MMseqs2 search, the shared MSA              ~10 h
+#     2  AlphaFold2's own jackhmmer/HHblits search -> features.pkl ~20 h
+#     3  inference of all 9 models on those MSAs, then combine,
+#        references and scoring                                   ~12 h
+#   Output: results/repro_protocol/<rep>/, deliverable
+#   results/repro_protocol/<rep>/03_inference/*_combine-9models-gpu_<rep>/
+#   This kit only supplies the machine-specific paths; every measurement setting comes from
+#   protocol/config.env and cannot be overridden (protocol/lib.sh refuses).
+#   NOT resumable: each protocol step refuses to write into a directory that already has
+#   results. To redo a round, move results/repro_protocol/<rep> aside first.
 #
-# Re-running the same rep RESUMES: predictions that already have rank_001.pdb are kept,
-# failed ones are re-run. To start a rep from scratch, move its four folders away first.
+# MSA_SOURCE=precomputed -> this script's own driver, which skips both MSA searches and
+#   runs inference only, on the published MSAs, under the same CodeCarbon setup:
+#     results/repro_<rep>_msa-free/    chai1, esmfold, omegafold
+#     results/repro_<rep>_colabfold/   colabfold (fed the published A3M), then boltz2,
+#                                      openfold, protenix reusing it
+#     results/repro_<rep>_af2/         af2 on the published features.pkl
+#     results/repro_<rep>_combine/     8-model deliverable; step 7 adds af2_mmseqs2 and
+#                                      writes results/repro_<rep>_combine9/
+#   Each model is charged that round's published MSA build cost; only inference is measured
+#   here. Re-running a rep RESUMES: predictions that already have rank_001.pdb are kept.
+#   Step 7 (07_af2_mmseqs2.sh) is REQUIRED to reach the 9 models the reference reports.
 #
 # Options (environment variables):
-#   TARGETS_CSV=<csv>   target manifest (default: the pinned 45 targets)
-#   AF2_REUSE_ACROSS_REPS=1   reuse rep1's AF2 features in later reps (saves ~20 h/rep, but
-#                             AF2's MSA cost is then measured once, unlike the reference;
-#                             MSA_SOURCE=build only)
+#   TARGETS_CSV=<csv>         target manifest (default: the pinned 45 targets)
 #   SKIP_GPU_IDLE_CHECK=1     do not wait for idle GPUs (not recommended: skews timing)
+#   AF2_REUSE_ACROSS_REPS=1   precomputed mode only; reuse rep1's AF2 features in later reps
 set -uo pipefail   # not -e: one failed prediction must not abort the replicate
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 load_config
@@ -131,12 +140,77 @@ PY
   log "===== ${rep}: DONE -> ${combine_dir}" | tee -a "$rep_log"
 }
 
+# --- MSA_SOURCE=build: run the published protocol driver itself ----------------------
+
+PROTOCOL_REPRO_ROOT="results/repro_protocol"
+
+# protocol/config.env holds this machine's paths for the reference run. Hand the protocol
+# our paths through PROTOCOL_SITE_ENV, which protocol/lib.sh accepts for site values only
+# and rejects if it tries to set a measurement setting.
+write_site_env() {
+  local out="${OUTPUT_DIR}/protocol_site.env"
+  cat > "$out" <<EOF
+# Written by reproduction/scripts/05_run_replicate.sh from reproduction/config.env.
+# Machine-specific values only; protocol/lib.sh refuses measurement settings here.
+GPU=${GPU}
+UTIL_IDLE_MAX=${UTIL_IDLE_MAX}
+TARGETS_CSV=${TARGETS_CSV}
+COLABFOLD_DB=${COLABFOLD_DB}
+COLABFOLD_MMSEQS=${COLABFOLD_MMSEQS}
+AF2_DATA_DIR=${AF2_DATA_DIR}
+PROTOCOL_ROOT=${PROTOCOL_REPRO_ROOT}
+EOF
+  echo "$out"
+}
+
+run_protocol_round() {
+  local rep="$1"
+  local round_dir="${PROTOCOL_REPRO_ROOT}/${rep}"
+  local rep_log="${OUTPUT_DIR}/logs/${rep}.log"
+  if [[ -e "${round_dir}/summary/summary.md" ]]; then
+    log "${rep}: already complete at ${round_dir}; skipping. Move it aside to redo the round." | tee -a "$rep_log"
+    return 0
+  fi
+  if [[ -d "$round_dir" ]]; then
+    die "${round_dir} exists but is not finished. The protocol steps refuse to write into a
+     directory that already has results, so a partial round cannot be resumed. Move it aside:
+       mv ${round_dir} ${round_dir}.partial.\$(date +%Y%m%d_%H%M%S)
+     then re-run this step."
+  fi
+  rapl_readable || die "Intel RAPL counters are unreadable, so CodeCarbon would estimate CPU
+     energy instead of measuring it. Fix first: ${RAPL_FIX_HINT}"
+  local site_env; site_env="$(write_site_env)"
+  log "===== ${rep}: protocol round via protocol/run_round.sh (~42 h; log ${rep_log})" | tee -a "$rep_log"
+  log "${rep}: site paths in ${site_env}; measurement settings from protocol/config.env" | tee -a "$rep_log"
+  PROTOCOL_SITE_ENV="$site_env" bash protocol/run_round.sh "$rep" >>"$rep_log" 2>&1
+  local rc=$?
+  local status; status="$(cat "${round_dir}/status" 2>/dev/null || echo "<no status file>")"
+  if (( rc != 0 )) || [[ "$status" != *COMPLETE* ]]; then
+    log "ERROR: ${rep} protocol round did not complete: ${status}" | tee -a "$rep_log"
+    return 1
+  fi
+  log "${rep}: ${status}" | tee -a "$rep_log"
+  local deliverable
+  deliverable="$(find "${round_dir}/03_inference" -maxdepth 1 -name "*_combine-9models-gpu_${rep}" | head -1)"
+  [[ -n "$deliverable" ]] || { log "ERROR: no 9-model deliverable in ${round_dir}/03_inference" | tee -a "$rep_log"; return 1; }
+  echo "combine_dir=${deliverable}" > "${OUTPUT_DIR}/combine_sources_${rep}.txt"
+  log "===== ${rep}: DONE -> ${deliverable}" | tee -a "$rep_log"
+}
+
+run_one() {
+  if [[ "$MSA_SOURCE" == "build" ]]; then run_protocol_round "$1"; else run_replicate "$1"; fi
+}
+
 [[ $# -ge 1 ]] || die "usage: $0 <rep label, e.g. rep1> | all"
 if [[ "$1" == "all" ]]; then
   for rep in $REPS; do
-    run_replicate "$rep" || die "${rep} failed; not starting later replicates. See reproduction_output/logs/${rep}.log"
+    run_one "$rep" || die "${rep} failed; not starting later rounds. See reproduction_output/logs/${rep}.log"
   done
-  log "All replicates done: ${REPS}. Next: bash reproduction/scripts/06_report.sh"
+  if [[ "$MSA_SOURCE" == "build" ]]; then
+    log "All rounds done: ${REPS}. Next: bash reproduction/scripts/06_report.sh"
+  else
+    log "All rounds done: ${REPS}. Next: bash reproduction/scripts/07_af2_mmseqs2.sh all (required for the 9th model), which then runs 06_report.sh"
+  fi
 else
-  run_replicate "$1" || die "$1 failed. See reproduction_output/logs/$1.log"
+  run_one "$1" || die "$1 failed. See reproduction_output/logs/$1.log"
 fi

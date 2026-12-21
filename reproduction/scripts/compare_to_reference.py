@@ -31,8 +31,7 @@ from pathlib import Path
 
 REFERENCE_DIR = Path(__file__).resolve().parent.parent / "reference"
 DETERMINISTIC = ("esmfold", "omegafold")
-# Models added by an optional step (07_af2_mmseqs2.sh). Not running them is not a failure.
-OPTIONAL = ("af2_mmseqs2",)
+# Protocol v1 runs all nine models in every round, so a missing model is a failure.
 PER_TARGET_TOL = 0.01
 
 
@@ -110,9 +109,6 @@ def accuracy_lines(yours_csv: Path, run_dirs: list[Path]) -> tuple[list[str], in
     for model in sorted(ref, key=lambda m: -stats(ref[m])[0]):
         r_mean, r_std = stats(ref[model])
         if model not in yours:
-            if model in OPTIONAL:
-                lines.append(f"| {model} | {r_mean:.4f} ± {r_std:.4f} | not run (optional step 7) | | | – |")
-                continue
             lines.append(f"| {model} | {r_mean:.4f} | missing | | | FAIL |")
             failures += 1
             continue
@@ -178,21 +174,73 @@ def cost_lines(summary_dir: Path, full: bool) -> list[str]:
     for model in sorted(ref):
         r = stats(ref[model])[0] / 3600
         if model not in yours:
-            lines.append(f"| {model} | {r:.2f} | {'not run' if model in OPTIONAL else 'missing'} | |")
+            lines.append(f"| {model} | {r:.2f} | missing | |")
             continue
         y = stats(yours[model])[0] / 3600
         lines.append(f"| {model} | {r:.2f} | {y:.2f} | {y / r:.2f} |")
 
     your_rows = read_csv(summary_dir / "reps_benchmark_cost_totals.csv")
-    # The whole-benchmark total depends on which models ran: 8, or 9 with af2_mmseqs2.
-    n_models = your_rows[0].get("n_models", "8") if your_rows else "8"
-    ref_file = "expected_benchmark_cost_totals_9models.csv" if n_models == "9" else "expected_benchmark_cost_totals.csv"
-    ref_tot = [float(r["benchmark_incremental_runtime_sec"]) / 3600 for r in read_csv(REFERENCE_DIR / ref_file)]
+    n_models = your_rows[0].get("n_models", "9") if your_rows else "9"
+    if n_models != "9":
+        lines += ["", f"**Only {n_models} models in your totals; protocol v1 rounds carry 9.**"]
+    ref_tot = [float(r["benchmark_incremental_runtime_sec"]) / 3600
+               for r in read_csv(REFERENCE_DIR / "expected_benchmark_cost_totals.csv")]
     your_tot = [float(r["benchmark_incremental_runtime_sec"]) / 3600 for r in your_rows]
-    lines += ["", f"Whole-benchmark incremental runtime per replicate, {n_models} models (h): reference "
+    lines += ["", "Whole-benchmark incremental runtime per round, 9 models (h): reference "
               + ", ".join(f"{v:.2f}" for v in ref_tot) + "; yours " + ", ".join(f"{v:.2f}" for v in your_tot)
-              + ". Every replicate includes AF2's ~20 h database search."]
+              + ". Every round includes AF2's ~20 h database search (step 2)."]
     return lines + [""]
+
+
+# Protocol v1's fixed measurement setup (protocol/config.env). Energy numbers recorded
+# under any other combination are not comparable with the reference, so they get their own
+# verdict rather than being silently folded into the cost table.
+PROTOCOL_CODECARBON = "3.2.3"
+PROTOCOL_TRACKING_MODE = "process"
+PROTOCOL_COUNTRY = "KOR"
+
+
+def measurement_lines(run_dirs: list[Path]) -> tuple[list[str], int]:
+    """Every CodeCarbon record in the run must carry protocol v1's version/mode/grid."""
+    seen: dict[tuple[str, str, str], int] = {}
+    for run_dir in run_dirs:
+        for path in run_dir.glob("**/*emissions*.csv"):
+            for row in read_csv(path):
+                key = (row.get("codecarbon_version", "?"), row.get("tracking_mode", "?"),
+                       row.get("country_iso_code", "?"))
+                seen[key] = seen.get(key, 0) + 1
+    want = (PROTOCOL_CODECARBON, PROTOCOL_TRACKING_MODE, PROTOCOL_COUNTRY)
+    total = sum(seen.values())
+    lines = [
+        "## Measurement setup (CodeCarbon)",
+        "",
+        f"Protocol v1 records every stage with CodeCarbon **{PROTOCOL_CODECARBON}**, "
+        f"`tracking_mode={PROTOCOL_TRACKING_MODE}`, grid `{PROTOCOL_COUNTRY}`. A different "
+        "CodeCarbon version measures CPU energy by a different method, so its kWh are not "
+        "comparable with the reference even on identical hardware.",
+        "",
+        "| CodeCarbon | tracking_mode | country | stages | |",
+        "|---|---|---|---:|---|",
+    ]
+    for key in sorted(seen, key=lambda k: -seen[k]):
+        lines.append(f"| {key[0]} | {key[1]} | {key[2]} | {seen[key]} | "
+                     + ("as protocol v1" if key == want else "**does not match protocol v1**") + " |")
+    if not seen:
+        lines.append("| | | | 0 | **no CodeCarbon records found** |")
+    off = total - seen.get(want, 0)
+    fix = ("Re-run `bash protocol/00_setup_codecarbon.sh` and check that RAPL is readable "
+           "(`sudo chmod o+r /sys/class/powercap/intel-rapl:*/energy_uj`), then re-run the "
+           "affected round. Accuracy is unaffected; energy and CO2 are.")
+    if not seen:
+        lines += ["", "**No CodeCarbon records were found in these run directories at all**, so "
+                  "nothing about the energy numbers could be verified. " + fix]
+        return lines + [""], 1
+    if off:
+        lines += ["", f"**{off} of {total} stage(s) were not recorded under protocol v1's "
+                  f"setup.** " + fix]
+        return lines + [""], off
+    lines += ["", f"All {total} stages match protocol v1."]
+    return lines + [""], 0
 
 
 def precomputed_msa_lines(run_dirs: list[Path], package: Path) -> tuple[list[str], int]:
@@ -249,20 +297,23 @@ def main() -> None:
 
     acc, failures = accuracy_lines(args.accuracy_csv, args.run_dirs)
     full = not any("SUBSET" in line for line in acc)
+    setup, setup_off = measurement_lines(args.run_dirs)
     lines = (["# Reproduction vs reference", ""] + acc + per_target_lines(args.run_dirs)
-             + cost_lines(args.summary_dir, full))
+             + setup + cost_lines(args.summary_dir, full))
     cost_mismatches = 0
     if args.precomputed_msa_dir:
         msa_lines, cost_mismatches = precomputed_msa_lines(args.run_dirs, args.precomputed_msa_dir)
         lines += msa_lines
     lines.append(f"**Overall accuracy verdict: {'FAIL' if failures else 'PASS'}** "
                  f"({failures} model(s) outside tolerance).")
+    lines.append(f"**Measurement setup: {'FAIL' if setup_off else 'PASS'}** "
+                 f"({setup_off} stage(s) not under protocol v1's CodeCarbon setup).")
     if cost_mismatches:
         lines.append(f"**Precomputed MSA cost check: FAIL** ({cost_mismatches} row(s) differ from the published value).")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
-    sys.exit(1 if failures or cost_mismatches else 0)
+    sys.exit(1 if failures or cost_mismatches or setup_off else 0)
 
 
 if __name__ == "__main__":
